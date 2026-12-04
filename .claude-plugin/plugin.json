@@ -1,0 +1,44 @@
+{
+  "name": "usage-guard",
+  "version": "0.2.0",
+  "description": "5시간·주간 사용량이 설정한 비율에 닿으면 알리고 세션에 정리 후 멈추라고 전하며, 더 높은 비율에서는 턴을 끊고, 창이 초기화되면 작업을 다시 시작하게 한다",
+  "userConfig": {
+    "fiveHourPercent": {
+      "type": "number",
+      "title": "5시간 사용량 경고 기준(%)",
+      "description": "이 비율에 닿으면 알리고 세션에 정리 후 멈추라고 전한다",
+      "default": 90
+    },
+    "weeklyPercent": {
+      "type": "number",
+      "title": "주간 사용량 경고 기준(%)",
+      "description": "이 비율에 닿으면 알리고 세션에 정리 후 멈추라고 전한다",
+      "default": 95
+    },
+    "hardStopPercent": {
+      "type": "number",
+      "title": "강제 중지 기준(%)",
+      "description": "어느 창이든 이 비율에 닿으면 진행 중인 턴을 끊고 도구 호출을 막는다. 0이면 끈다",
+      "default": 98
+    },
+    "blockHeavyTools": {
+      "type": "boolean",
+      "title": "경고 뒤 큰 작업 막기",
+      "description": "경고 기준을 넘은 뒤 에이전트·워크플로·새 세션을 띄우지 못하게 한다",
+      "default": true
+    },
+    "autoResume": {
+      "type": "boolean",
+      "title": "초기화 뒤 자동 재시작",
+      "description": "작업 중에 멈췄다면, 사용량 창이 초기화된 뒤 재개 문서를 읽고 이어가라는 프롬프트를 자동으로 보낸다",
+      "default": true
+    },
+    "resumeDelayMinutes": {
+      "type": "number",
+      "title": "재시작 지연(분)",
+      "description": "초기화 시각에서 몇 분 뒤에 다시 시작할지",
+      "default": 3
+    }
+  },
+  "types": "./types/index.d.ts"
+}
