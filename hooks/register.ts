@@ -23,12 +23,26 @@ const RANK: Record<Level, number> = { ok: 0, warn: 1, stop: 2 }
 const LABEL: Record<string, string> = {
   five_hour: '5시간',
   seven_day: '주간',
+  spend_limit: '지출 한도',
 }
+
+// /usage-guard 표에 늘 나오는 창. 수치를 아직 못 받았어도 기준은 보이게 한다.
+const BASE_KINDS = ['five_hour', 'seven_day']
+
+const LEVEL_ICON: Record<Level, string> = { ok: '🟢', warn: '🟡', stop: '🔴' }
+
+const BAR_CELLS = 10
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
 
-const label = (kind: string): string => LABEL[kind] ?? kind
+const label = (kind: string): string => {
+  const known = LABEL[kind]
+  if (known !== undefined) return known
+  if (kind.startsWith('seven_day_')) return `주간(${kind.slice('seven_day_'.length)})`
+
+  return kind
+}
 
 const resetMs = (limit: SessionRateLimit): number | undefined => {
   if (limit.resetsAt === undefined) return undefined
@@ -51,9 +65,31 @@ const resetText = (limit: SessionRateLimit): string => {
   return ms === undefined ? '' : ` (초기화 ${clockText(ms)})`
 }
 
+// "2시간 13분 뒤"처럼 남은 시간.
+const untilText = (ms: number, now: number): string => {
+  const left = Math.ceil((ms - now) / 60_000)
+  if (left <= 0) return '곧'
+  const days = Math.floor(left / 1440)
+  const hours = Math.floor((left % 1440) / 60)
+  const mins = left % 60
+  if (days > 0) return hours > 0 ? `${days}일 ${hours}시간 뒤` : `${days}일 뒤`
+  if (hours > 0) return mins > 0 ? `${hours}시간 ${mins}분 뒤` : `${hours}시간 뒤`
+
+  return `${mins}분 뒤`
+}
+
+// 10칸 막대. 다 차 보이는 것은 실제로 100%일 때뿐이도록 내림한다.
+const bar = (percent: number): string => {
+  const filled = Math.min(BAR_CELLS, Math.max(0, Math.floor((percent / 100) * BAR_CELLS)))
+
+  return '█'.repeat(filled) + '░'.repeat(BAR_CELLS - filled)
+}
+
 // 창(kind)마다 이미 알린 단계. 창이 초기화되어 비율이 내려가면 다시 'ok'.
 // 모듈 변수라 mod를 다시 불러오면 비워진다(다음 측정 때 다시 채워진다).
 const reached = new Map<string, Level>()
+// 창마다 마지막으로 받은 수치. 화면 표시에만 쓴다.
+const lastLimits = new Map<string, SessionRateLimit>()
 let checker: Timer | undefined
 let isFiring = false
 
@@ -82,8 +118,9 @@ async function tick($: EngineInterface): Promise<void> {
     stopChecker()
     await setResume($, null)
     reached.clear()
+    lastLimits.clear()
     $.ui.status(undefined)
-    $.ui.toast('usage-guard: 사용량이 초기화되어 작업을 다시 시작합니다')
+    $.ui.toast('▶ usage-guard: 사용량이 초기화되어 작업을 다시 시작합니다')
 
     await $.prompt.submit({
       text: `[usage-guard] ${pending.reason} 사용량 창이 초기화되었다. 멈추기 전에 남긴 재개 문서(와 메모리·git 상태)를 확인하고 남은 작업을 이어가라. 이어갈 작업이 없거나 사용자가 이미 다른 지시를 했다면 아무것도 시작하지 말고 그 사실만 한 줄로 알려라.`,
@@ -100,13 +137,126 @@ function armChecker($: EngineInterface): void {
   })
 }
 
+// 지금 사용량. 받지 못하면 마지막으로 측정된 값만 쓴다.
+async function freshLimits($: EngineInterface): Promise<SessionRateLimit[]> {
+  try {
+    const usage = await $.session.usage()
+
+    return Array.isArray(usage?.rateLimits) ? usage.rateLimits : []
+  } catch {
+    return []
+  }
+}
+
+type Guard = {
+  warnAt: (kind: string) => number | undefined
+  levelOf: (limit: SessionRateLimit) => Level
+  worst: () => Level
+  isPaused: () => boolean
+  hardStopText: string
+  blockHeavy: boolean
+  autoResume: boolean
+  resumeDelayMinutes: number
+}
+
+// ── 상태 표시줄 ────────────────────────────────────────────────
+// 알릴 것이 있을 때만 보인다: 경고·강제 중지, 감시 꺼짐, 재시작 예약.
+async function refreshStatus($: EngineInterface, g: Guard): Promise<void> {
+  const pending = await read($, resume)
+  const over = [...lastLimits.values()]
+    .map(limit => ({ limit, level: g.levelOf(limit) }))
+    .filter(({ level }) => level !== 'ok')
+    .map(({ limit, level }) =>
+      level === 'stop'
+        ? `${label(limit.kind)} ${limit.percentUsed}% (중지 ${g.hardStopText})`
+        : `${label(limit.kind)} ${limit.percentUsed}% (기준 ${g.warnAt(limit.kind)}%)`,
+    )
+  const resumePart = pending === null ? [] : [`⏰ ${clockText(pending.at)} 재시작 예약`]
+
+  let parts: string[] = []
+  if (g.isPaused()) {
+    parts = ['⏸ usage-guard 꺼짐', ...over]
+  } else {
+    const level = g.worst()
+    if (level === 'stop') {
+      parts = ['⛔ 사용량 강제 중지', ...over, '모든 도구 막힘', ...resumePart, '/usage-guard off 로 풀기']
+    } else if (level === 'warn') {
+      parts = ['⚠ 사용량 경고', ...over, ...(g.blockHeavy ? ['큰 작업 막힘'] : []), ...resumePart]
+    } else if (pending !== null) {
+      parts = [`usage-guard ${resumePart[0]}`]
+    }
+  }
+
+  $.ui.status(parts.length > 0 ? parts.join(' · ') : undefined)
+}
+
+// ── /usage-guard 화면 ──────────────────────────────────────────
+function stateLine(g: Guard): string {
+  if (g.isPaused()) return '⏸ **꺼짐** — 이 세션에서는 경고·차단·재시작 예약을 하지 않습니다'
+  const level = g.worst()
+  if (level === 'stop') return '🔴 **강제 중지** — 모든 도구 호출을 막고 있습니다'
+  if (level === 'warn') {
+    return g.blockHeavy
+      ? '🟡 **경고** — 에이전트·워크플로·새 세션을 막고 있습니다'
+      : '🟡 **경고** — 정리하고 멈추라고 알린 상태입니다'
+  }
+
+  return '🟢 **켜짐** — 정상, 막는 것 없음'
+}
+
+// 엔진이 출력 앞에 "usage-guard:"를 붙이므로 제목은 따로 쓰지 않고, 첫 줄은 마크다운 기호로 시작하지 않는다.
+async function statusView($: EngineInterface, g: Guard, headline?: string): Promise<string> {
+  const now = await $.clock.now().catch(() => Date.now())
+  const byKind = new Map<string, SessionRateLimit>()
+  for (const limit of lastLimits.values()) byKind.set(limit.kind, limit)
+  for (const limit of await freshLimits($)) {
+    if (g.warnAt(limit.kind) !== undefined) byKind.set(limit.kind, limit)
+  }
+  const kinds = [...new Set([...BASE_KINDS, ...byKind.keys()])]
+
+  const rows = kinds.map(kind => {
+    const limit = byKind.get(kind)
+    const thresholds = `${g.warnAt(kind)}% / ${g.hardStopText}`
+    if (limit === undefined) return `| ⚪ ${label(kind)} | 수치 없음 | ${thresholds} | — |`
+    const ms = resetMs(limit)
+    const reset = ms === undefined ? '—' : `${clockText(ms)} · ${untilText(ms, now)}`
+
+    return `| ${LEVEL_ICON[g.levelOf(limit)]} ${label(kind)} | \`${bar(limit.percentUsed)}\` **${limit.percentUsed}%** | ${thresholds} | ${reset} |`
+  })
+
+  const pending = await read($, resume)
+  const resumeLine =
+    pending !== null
+      ? `⏰ ${clockText(pending.at)} (${untilText(pending.at, now)}) — ${pending.reason} 창이 초기화되면 "재개 문서를 보고 이어가라" 프롬프트를 보냅니다`
+      : g.autoResume
+        ? '없음'
+        : '없음 (자동 재시작 꺼짐)'
+
+  return [
+    ...(headline === undefined ? [] : [headline, '']),
+    stateLine(g),
+    '',
+    '| 창 | 사용량 | 경고 / 중지 | 초기화 |',
+    '|:--|:--|:--|:--|',
+    ...rows,
+    '',
+    ...(byKind.size === 0
+      ? ['_아직 사용량 수치를 받지 못했습니다. 응답을 한 번 받은 뒤 다시 보세요. API 키·게이트웨이로 쓰면 수치가 없습니다._', '']
+      : []),
+    `- **재시작 예약**: ${resumeLine}`,
+    `- **설정**: 큰 작업 막기 ${g.blockHeavy ? '켬' : '끔'} · 자동 재시작 ${g.autoResume ? `켬 (초기화 ${g.resumeDelayMinutes}분 뒤)` : '끔'}`,
+    '- **명령**: `/usage-guard off` 감시 끄기 · `/usage-guard on` 다시 켜기 · `/usage-guard cancel` 재시작 예약만 지우기',
+  ].join('\n')
+}
+
 export const register: Register = (on, options) => {
   const fiveHour = num(options.fiveHourPercent, 90)
   const weekly = num(options.weeklyPercent, 95)
   const hardStop = num(options.hardStopPercent, 98)
   const blockHeavy = options.blockHeavyTools !== false
   const autoResume = options.autoResume !== false
-  const resumeDelayMs = Math.max(0, num(options.resumeDelayMinutes, 3)) * 60_000
+  const resumeDelayMinutes = Math.max(0, num(options.resumeDelayMinutes, 3))
+  const resumeDelayMs = resumeDelayMinutes * 60_000
 
   let mainTurnId: string | undefined
   let isPaused = false
@@ -136,6 +286,17 @@ export const register: Register = (on, options) => {
     return 'ok'
   }
 
+  const guard: Guard = {
+    warnAt,
+    levelOf,
+    worst,
+    isPaused: () => isPaused,
+    hardStopText: hardStop > 0 ? `${hardStop}%` : '끔',
+    blockHeavy,
+    autoResume,
+    resumeDelayMinutes,
+  }
+
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'usage-guard',
@@ -143,7 +304,10 @@ export const register: Register = (on, options) => {
         '사용량 감시 상태 보기. "off"는 이 세션에서 감시와 재시작 예약을 멈추고, "on"은 다시 켜고, "cancel"은 재시작 예약만 지운다',
     })
     // 다시 불러왔거나 이어 연 세션에 예약이 남아 있으면 이어서 지켜본다.
-    if ((await read($, resume)) !== null) armChecker($)
+    if ((await read($, resume)) !== null) {
+      armChecker($)
+      await refreshStatus($, guard).catch(() => undefined)
+    }
 
     return next(e)
   })
@@ -162,20 +326,21 @@ export const register: Register = (on, options) => {
 
   on('session.measure', async ($, e, next) => {
     const crossed: { limit: SessionRateLimit; level: Level }[] = []
-    const shown: string[] = []
 
     for (const limit of e.rateLimits) {
       if (warnAt(limit.kind) === undefined) continue
       const level = levelOf(limit)
       const before = reached.get(limit.kind) ?? 'ok'
       reached.set(limit.kind, level)
-      if (level !== 'ok') shown.push(`${label(limit.kind)} ${limit.percentUsed}%`)
+      lastLimits.set(limit.kind, limit)
       if (RANK[level] > RANK[before]) crossed.push({ limit, level })
     }
 
-    $.ui.status(shown.length > 0 ? `⚠ 사용량 ${shown.join(' · ')}` : undefined)
+    if (isPaused || crossed.length === 0) {
+      await refreshStatus($, guard).catch(() => undefined)
 
-    if (isPaused || crossed.length === 0) return next(e)
+      return next(e)
+    }
 
     // 작업 중(메인 턴 진행 중)에 멈춘 경우에만 초기화 뒤 재시작을 예약한다.
     // 여러 창이 걸렸으면 가장 늦게 초기화되는 창에 맞춘다.
@@ -212,8 +377,16 @@ export const register: Register = (on, options) => {
           ? `${name} 사용량 ${limit.percentUsed}% — 강제 중지 기준 ${hardStop}% 도달${resetText(limit)}`
           : `${name} 사용량 ${limit.percentUsed}% — 기준 ${warn}% 도달${resetText(limit)}`
 
-      $.ui.toast(head)
-      void $.ui.notify(head, { title: '사용량 경고' }).catch(() => undefined)
+      // 사람에게 보이는 알림: 무엇이 막혔는지까지 한 줄로.
+      const shownText =
+        level === 'stop'
+          ? `⛔ ${head} · 모든 도구를 막습니다 (/usage-guard off 로 풀기)`
+          : `⚠ ${head}${blockHeavy ? ' · 에이전트·워크플로·새 세션을 막습니다' : ''}`
+
+      $.ui.toast(shownText)
+      void $.ui
+        .notify(shownText, { title: level === 'stop' ? 'usage-guard · 강제 중지' : 'usage-guard · 사용량 경고' })
+        .catch(() => undefined)
 
       const body =
         level === 'stop'
@@ -230,6 +403,8 @@ export const register: Register = (on, options) => {
       mainTurnId = undefined
       await $.turn.abort({ turnId }).catch(() => undefined)
     }
+
+    await refreshStatus($, guard).catch(() => undefined)
 
     return next(e)
   })
@@ -252,33 +427,43 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'usage-guard' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
+    let headline: string | undefined
+    // off·on·cancel 뒤에 모델이 읽는 말. 화면 표가 바뀌어도 모델에게 가는 말은 예전 그대로 둔다.
+    let modelNote: string | undefined
+
     if (arg === 'off') {
       isPaused = true
       stopChecker()
+      const pending = await read($, resume)
       await setResume($, null)
-
-      return { text: 'usage-guard: 이 세션에서 감시와 재시작 예약을 멈췄습니다. 다시 켜려면 /usage-guard on' }
-    }
-    if (arg === 'on') {
+      modelNote = 'usage-guard: 이 세션에서 감시와 재시작 예약을 멈췄습니다. 다시 켜려면 /usage-guard on'
+      headline = `⏸ 이 세션에서 감시를 껐습니다.${pending === null ? '' : ` ${clockText(pending.at)} 재시작 예약도 지웠습니다.`} 다시 켜려면 \`/usage-guard on\``
+    } else if (arg === 'on') {
+      const wasPaused = isPaused
       isPaused = false
-
-      return { text: 'usage-guard: 감시를 다시 켰습니다.' }
-    }
-    if (arg === 'cancel') {
+      modelNote = 'usage-guard: 감시를 다시 켰습니다.'
+      headline = wasPaused ? '▶ 감시를 다시 켰습니다.' : '▶ 감시는 이미 켜져 있습니다.'
+    } else if (arg === 'cancel') {
       stopChecker()
+      const pending = await read($, resume)
       await setResume($, null)
-
-      return { text: 'usage-guard: 재시작 예약을 지웠습니다.' }
+      modelNote = 'usage-guard: 재시작 예약을 지웠습니다.'
+      headline =
+        pending === null ? '지울 재시작 예약이 없습니다.' : `🗑 ${clockText(pending.at)} 재시작 예약을 지웠습니다.`
+    } else if (arg !== '') {
+      headline = `❓ \`${arg}\`는 모르는 인자입니다. \`off\` · \`on\` · \`cancel\` 중 하나를 쓰세요.`
     }
-    const parts = [...reached.entries()].map(([kind, level]) => `${label(kind)}: ${level}`)
-    const pending = await read($, resume)
+
+    if (headline !== undefined) await refreshStatus($, guard).catch(() => undefined)
+
+    // 화면을 그리다 실패해도 off·on·cancel 결과는 알린다.
+    const text = await statusView($, guard, headline).catch(
+      () => headline ?? 'usage-guard: 상태를 읽지 못했습니다.',
+    )
 
     return {
-      text: [
-        `usage-guard ${isPaused ? '(멈춤)' : '(켜짐)'} — 경고 5시간 ${fiveHour}% · 주간 ${weekly}% · 강제 중지 ${hardStop > 0 ? `${hardStop}%` : '끔'} · 큰 작업 막기 ${blockHeavy ? '켬' : '끔'} · 자동 재시작 ${autoResume ? '켬' : '끔'}`,
-        parts.length > 0 ? `현재: ${parts.join(', ')}` : '아직 사용량 수치를 받지 못했습니다.',
-        pending === null ? '재시작 예약: 없음' : `재시작 예약: ${clockText(pending.at)} (${pending.reason} 초기화 뒤)`,
-      ].join('\n'),
+      text,
+      ...(modelNote === undefined ? {} : { context: [modelNote] }),
       isTextDisplayOnly: true,
     }
   })

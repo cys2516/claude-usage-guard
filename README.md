@@ -6,7 +6,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 모델이 `get_usage`로 주기적으로 확인할 필요가 없습니다. 앱이 사용량이 바뀔 때마다(`session.measure`) 수치를 mod에 넘겨 주기 때문입니다. 그래서 확인하는 데 토큰이 들지 않습니다.
 
-- 버전: 0.2.0
+- 버전: 0.2.1
 - 필요한 것: Claude Code 2.1.335 이상(mod 기능), 구독 플랜(Pro·Max·Team 등). API 키로 쓰면 사용량 수치가 없어서 아무것도 하지 않습니다.
 
 ---
@@ -15,13 +15,13 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 | 상황 | 동작 |
 | --- | --- |
-| 경고 기준에 닿음 (기본: 5시간 90%, 주간 95%) | 화면 알림과 상태 표시줄에 `⚠ 사용량 …`을 띄우고, 세션에 `[usage-guard] … 정리한 뒤 멈춰라` 메모를 넣습니다. 에이전트·워크플로·새 세션은 막습니다. |
+| 경고 기준에 닿음 (기본: 5시간 90%, 주간 95%) | 화면 알림과 상태 표시줄에 `⚠ 사용량 경고 · 5시간 91% (기준 90%) · 큰 작업 막힘`처럼 띄우고, 세션에 `[usage-guard] … 정리한 뒤 멈춰라` 메모를 넣습니다. 에이전트·워크플로·새 세션은 막습니다. |
 | 강제 중지 기준에 닿음 (기본: 98%) | 진행 중인 턴을 끊고 모든 도구 호출을 막습니다. 유료 사용량으로 넘어가지 않게 하는 마지막 안전장치입니다. |
 | 사용량 창이 초기화됨 | 작업 중에 멈췄던 경우에만, 초기화 시각 + 3분에 "재개 문서를 확인하고 남은 작업을 이어가라" 프롬프트를 보냅니다. 막았던 도구도 이때 풀립니다. |
 
 명령:
 
-- `/usage-guard`: 현재 기준, 상태, 재시작 예약을 보여 줍니다.
+- `/usage-guard`: 창마다 사용량 막대·비율, 경고/중지 기준, 초기화 시각(남은 시간)을 표로 보여 주고, 켜짐·경고·강제 중지·꺼짐 상태와 재시작 예약, 설정을 함께 보여 줍니다.
 - `/usage-guard off`: 이 세션에서 감시와 재시작 예약을 모두 멈춥니다. "더 작업하라"고 할 때 씁니다.
 - `/usage-guard on`: 감시를 다시 켭니다.
 - `/usage-guard cancel`: 재시작 예약만 지웁니다.
@@ -115,8 +115,8 @@ cmd /c "claude plugin configure usage-guard@local-mods --values-stdin < %TEMP%\u
 ### 2-5. 확인
 
 1. Claude 앱(또는 `claude`)을 **다시 시작**합니다.
-2. 새 세션에서 `/usage-guard`를 입력합니다. `usage-guard (켜짐) — 경고 5시간 90% …`가 나오면 설치된 것입니다.
-3. 첫 응답을 받기 전에는 `아직 사용량 수치를 받지 못했습니다.`라고 나옵니다. 정상입니다.
+2. 새 세션에서 `/usage-guard`를 입력합니다. `usage-guard · 🟢 켜짐`과 5시간·주간 표가 나오면 설치된 것입니다.
+3. 첫 응답을 받기 전에는 표에 `수치 없음`, 아래에 `아직 사용량 수치를 받지 못했습니다.`라고 나옵니다. 정상입니다.
 
 ```powershell
 claude plugin list
@@ -177,7 +177,7 @@ claude plugin marketplace remove local-mods
 | `/usage-guard` 명령이 없음 | 앱을 다시 시작했는지 확인합니다. `claude plugin list`에서 enabled인지 봅니다. 세션 기록에 mod 로드 실패 줄이 있는지도 봅니다. |
 | `claude`를 찾을 수 없음 | CLI를 설치하거나 방법 C(데스크톱 앱)로 설치합니다. |
 | 스크립트 실행이 막힘 | `-ExecutionPolicy Bypass`로 실행했는지 확인합니다. 받은 zip이면 파일 속성에서 "차단 해제"를 하거나 `Unblock-File .\install.ps1`을 실행합니다. |
-| 알림이 오지 않음 | API 키나 게이트웨이로 쓰고 있으면 사용량 수치가 없습니다. `/usage-guard`의 "현재:" 줄에서 수치를 받았는지 확인합니다. |
+| 알림이 오지 않음 | API 키나 게이트웨이로 쓰고 있으면 사용량 수치가 없습니다. `/usage-guard` 표에 비율이 나오는지(`수치 없음`이 아닌지) 확인합니다. |
 | 재시작이 오지 않음 | `/usage-guard`에서 재시작 예약을 확인합니다. 쉬고 있을 때 걸렸으면 예약하지 않습니다. 앱이 꺼져 있거나 PC가 절전 중이면 재시작이 늦어집니다. |
 
 ---
@@ -190,6 +190,7 @@ claude plugin marketplace remove local-mods
 | `.claude-plugin/marketplace.json` | 이 폴더를 로컬 마켓플레이스 `local-mods`로 만듭니다 |
 | `hooks/hooks.json`, `hooks/register.ts` | mod 본체 |
 | `types/index.d.ts` | 재시작 예약을 담는 상태의 타입 |
-| `tests/usage-guard.test.ts` | 테스트. `claude plugin test .` 로 실행합니다 |
+| `tests/usage-guard.test.ts` | 동작 테스트. `claude plugin test .` 로 실행합니다 |
+| `tests/ui.test.ts` | 화면(표·상태 표시줄·알림) 테스트. 출력 예시도 찍어 줍니다 |
 | `install.ps1` | 설치/업데이트 스크립트 |
 | `claude-md-snippet.md` | CLAUDE.md에 넣을 사용량 규칙 |
