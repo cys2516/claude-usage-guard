@@ -129,3 +129,63 @@ test('a warning mid-turn shows the toast, the scheduled resume and the table', a
   expect(shown.text).toContain('**재시작 예약**: ⏰')
   expect(shown.text).toContain('1시간 3분 뒤')
 })
+
+// 그려진 나무에서 글만 줄 단위로 뽑아 미리 보기로 찍는다.
+const preview = (node: unknown, depth = 0): string => {
+  if (typeof node === 'string') return node
+  if (node === null || typeof node !== 'object') return ''
+  const el = node as { type?: string; props?: { text?: string; flexDirection?: string; color?: string; dimColor?: boolean }; children?: unknown[] }
+  if (el.type === 'Markdown') return `${el.props?.text ?? ''}\n`
+  const inner = (el.children ?? []).map(child => preview(child, depth + 1))
+  if (el.type === 'Box' && el.props?.flexDirection === 'row') return `${inner.join('  ')}\n`
+  if (el.type === 'Box') return inner.join(el.props?.flexDirection === 'column' ? '' : '')
+  const text = inner.join('')
+  return el.type === 'Text' && el.props?.color !== undefined && text !== '' ? `[${el.props.color}]${text}` : text
+}
+
+const mountOutput = ($: Engine, surface: 'terminal' | 'desktop' | 'vscode' | 'mobile', text: string) =>
+  $.ui.mount({
+    plugin: 'usage-guard',
+    surface,
+    component: 'CommandOutput',
+    props: { command: 'usage-guard', args: '', text, isErrored: false } as never,
+  })
+
+test('the app draws each window as a colored line in place of the table', async ($, on) => {
+  const { run } = await setup($, on, [
+    { kind: 'five_hour', percentUsed: 91, resetsAt: at(60 * MIN) },
+    { kind: 'seven_day', percentUsed: 41, resetsAt: at(3 * 24 * 60 * MIN) },
+  ])
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 91, resetsAt: at(60 * MIN) }]))
+  const shown = await run()
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await mountOutput($, surface, shown.text ?? '')
+    const tree = await ui.drawn()
+    const json = JSON.stringify(tree)
+    if (surface === 'desktop') console.log(`\n----- 그려진 화면 (desktop, [색]은 테마 색) -----\n${preview(tree)}`)
+
+    expect(json).not.toContain('█')
+    expect(json).toContain(`"${'━'.repeat(18)}"`)
+    expect(json).toContain('"warning"')
+    expect(json).toContain('"success"')
+    expect(json).toContain('경고 90% · 중지 98%')
+  }
+})
+
+test('rows without a reading draw an empty track', async ($, on) => {
+  const { run } = await setup($, on)
+  const shown = await run()
+
+  const tree = await (await mountOutput($, 'desktop', shown.text ?? '')).drawn()
+  const json = JSON.stringify(tree)
+  expect(json).toContain(`"${'━'.repeat(20)}"`)
+  expect(json).toContain('수치 없음 · 경고 90% · 중지 98%')
+})
+
+test('text in another shape is left for the engine to draw', async ($, on) => {
+  await setup($, on)
+
+  const tree = await (await mountOutput($, 'desktop', 'usage-guard (켜짐) — 경고 5시간 90%')).drawn()
+  expect(JSON.stringify(tree)).not.toContain('━')
+})

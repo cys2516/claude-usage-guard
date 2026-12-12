@@ -249,6 +249,63 @@ async function statusView($: EngineInterface, g: Guard, headline?: string): Prom
   ].join('\n')
 }
 
+// ── /usage-guard 출력을 앱이 그리는 색 막대로 ───────────────────
+// 명령의 글(마크다운 표)은 그대로 저장되고, 화면에서는 표 대신 테마 색 막대를 그린다.
+// 글이 이 형식이 아니면(예전 버전의 줄 등) 엔진이 글을 그대로 그린다.
+
+type DrawnRow = {
+  label: string
+  level: Level | 'none'
+  percent: number | undefined
+  detail: string
+}
+
+const DRAWN_BAR_CELLS = 20
+
+const ICON_LEVEL: Record<string, Level | 'none'> = { '🟢': 'ok', '🟡': 'warn', '🔴': 'stop', '⚪': 'none' }
+
+// 테마 이름이라 사용자의 밝은·어두운 테마를 따라간다.
+const LEVEL_COLOR: Record<Level, string> = { ok: 'success', warn: 'warning', stop: 'error' }
+
+// 한글처럼 넓은 글자는 두 칸으로 센다.
+const cellWidth = (text: string): number =>
+  [...text].reduce((sum, ch) => sum + ((ch.codePointAt(0) ?? 0) >= 0x1100 ? 2 : 1), 0)
+
+function parseView(text: string): { head: string; rows: DrawnRow[]; tail: string } | undefined {
+  const lines = text.split('\n')
+  const first = lines.findIndex(line => line.startsWith('| 창 |'))
+  if (first < 0) return undefined
+
+  const rows: DrawnRow[] = []
+  let end = first + 2
+  for (; end < lines.length && lines[end].startsWith('|'); end += 1) {
+    const cells = lines[end].split('|').slice(1, -1).map(cell => cell.trim())
+    if (cells.length !== 4) return undefined
+    const [name, usage, thresholds, reset] = cells
+    const space = name.indexOf(' ')
+    const level = space < 0 ? undefined : ICON_LEVEL[name.slice(0, space)]
+    if (level === undefined) return undefined
+    const match = /\*\*([\d.]+)%\*\*/.exec(usage)
+    const [warn, stop] = thresholds.split(' / ')
+    const [clock, until] = reset.split(' · ')
+    const parts = [`경고 ${warn}`, `중지 ${stop}`]
+    if (reset !== '—') parts.push(until === undefined ? `${clock} 초기화` : `${clock} 초기화 (${until})`)
+    rows.push({
+      label: name.slice(space + 1),
+      level,
+      percent: match === null ? undefined : Number(match[1]),
+      detail: parts.join(' · '),
+    })
+  }
+  if (rows.length === 0) return undefined
+
+  return {
+    head: lines.slice(0, first).join('\n').trim(),
+    rows,
+    tail: lines.slice(end).join('\n').trim(),
+  }
+}
+
 export const register: Register = (on, options) => {
   const fiveHour = num(options.fiveHourPercent, 90)
   const weekly = num(options.weeklyPercent, 95)
@@ -466,5 +523,59 @@ export const register: Register = (on, options) => {
       ...(modelNote === undefined ? {} : { context: [modelNote] }),
       isTextDisplayOnly: true,
     }
+  })
+
+  on('ui.render', { component: 'CommandOutput', props: { command: 'usage-guard' } }, ($, e, next) => {
+    if (e.props.isErrored) return next(e)
+    const view = parseView(e.props.text)
+    if (view === undefined) return next(e)
+
+    const { Box, Markdown, Text } = $.ui.resolve(e)
+    const labelWidth = Math.max(...view.rows.map(row => cellWidth(row.label)))
+
+    const rows = view.rows.map(row => {
+      const percent = row.percent
+      const filled =
+        percent === undefined
+          ? 0
+          : Math.min(DRAWN_BAR_CELLS, Math.max(0, Math.floor((percent / 100) * DRAWN_BAR_CELLS)))
+      const color = row.level === 'none' ? 'subtle' : LEVEL_COLOR[row.level]
+
+      return h(
+        Box,
+        { flexDirection: 'row', gap: 2 },
+        h(Box, { width: labelWidth }, h(Text, null, row.label)),
+        h(
+          Text,
+          { mono: true },
+          h(Text, { color }, '━'.repeat(filled)),
+          h(Text, { color: 'subtle' }, '━'.repeat(DRAWN_BAR_CELLS - filled)),
+        ),
+        h(
+          Box,
+          { width: 5 },
+          percent === undefined
+            ? h(Text, { dimColor: true }, '—')
+            : h(
+                Text,
+                {
+                  tabular: true,
+                  bold: row.level === 'warn' || row.level === 'stop',
+                  ...(row.level === 'warn' || row.level === 'stop' ? { color } : {}),
+                },
+                `${percent}%`,
+              ),
+        ),
+        h(Text, { dimColor: true }, percent === undefined ? `수치 없음 · ${row.detail}` : row.detail),
+      )
+    })
+
+    return h(
+      Box,
+      { flexDirection: 'column', gap: 1 },
+      ...(view.head === '' ? [] : [h(Markdown, { text: view.head })]),
+      h(Box, { flexDirection: 'column' }, ...rows),
+      ...(view.tail === '' ? [] : [h(Markdown, { text: view.tail })]),
+    )
   })
 }
