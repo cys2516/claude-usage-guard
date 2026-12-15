@@ -350,24 +350,8 @@ const firstLines = (text: string, count = 3): string =>
     .slice(0, count)
     .join(' / ')
 
-// 받은 뒤 플러그인을 다시 불러온다. command.run 훅 안에서는 다른 명령을 부를 수 없으므로
-// (엔진이 "자기 턴을 기다리게 된다"며 거절한다) 이 명령이 끝난 뒤 타이머로 부른다.
-// 엔진이 그래도 거절하면 직접 입력하라고 알린다.
-const RELOAD_DELAY_MS = 1_000
-
-function reloadSoon($: EngineInterface): void {
-  $.clock.after(RELOAD_DELAY_MS, () => {
-    $.command.run({ command: 'reload-plugins' }).catch(() => {
-      $.ui.toast('usage-guard: 다시 불러오지 못했습니다. /reload-plugins 를 입력하세요')
-    })
-  })
-}
-
-async function canReload($: EngineInterface): Promise<boolean> {
-  const commands = await $.command.list().catch(() => [])
-
-  return commands.some(command => command.name === 'reload-plugins')
-}
+// 받은 뒤 다시 불러오기는 사람이 `/reload-plugins`로 한다. mod가 대신 실행하게 해 보았으나
+// 데스크톱 앱은 플러그인이 부른 /reload-plugins를 "원격 연결에서는 쓸 수 없다"며 거절했다(0.5.0).
 
 async function updateFromGit($: EngineInterface): Promise<string> {
   const root = $.plugin.root
@@ -423,18 +407,13 @@ async function updateFromGit($: EngineInterface): Promise<string> {
   })
   if (commits.length > 10) listed.push(`- 외 ${commits.length - 10}개`)
 
-  const reloading = await canReload($)
-  if (reloading) reloadSoon($)
-
   return [
     `⬆ **usage-guard 업데이트: ${oldVersion} → ${newVersion}**`,
     '',
     `받은 커밋 ${commits.length}개:`,
     ...listed,
     '',
-    reloading
-      ? '곧 다시 불러옵니다. 화면이 그대로면 `/reload-plugins`를 입력하세요. 다시 불러오면 이 세션의 `/usage-guard off` 상태는 풀립니다.'
-      : '`/reload-plugins`를 입력하면 새 버전이 적용됩니다. 다시 불러오면 이 세션의 `/usage-guard off` 상태는 풀립니다.',
+    '👉 **`/reload-plugins`를 입력하면 새 버전이 적용됩니다.** 다시 불러오면 이 세션의 `/usage-guard off` 상태는 풀립니다.',
   ].join('\n')
 }
 
