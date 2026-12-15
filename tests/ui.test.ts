@@ -32,12 +32,32 @@ const setup = async ($: Engine, on: On, rateLimits: SessionRateLimit[] = []) => 
 
     return { value: undefined } as never
   })
+  const configSets: { key: string; value: unknown }[] = []
+  on('config.list', () =>
+    ({
+      value: [
+        {
+          key: 'usage-guard.hardStopPercent',
+          label: '추가 사용량 차단 기준(%)',
+          kind: 'number',
+          value: 99,
+          provider: { plugin: 'usage-guard' },
+          isLocked: false,
+        },
+      ],
+    }) as never,
+  )
+  on('config.set', (_, e) => {
+    configSets.push({ key: e.key, value: e.value })
+
+    return { value: e.value } as never
+  })
   const clock = mock.clock(on, { now: T0 })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const run = async (args = ''): Promise<Shown> =>
     (await $.command.run({ command: 'usage-guard', args } as never)) as Shown
 
-  return { statuses, toasts, clock, run, lastStatus: () => statuses[statuses.length - 1] }
+  return { statuses, toasts, configSets, clock, run, lastStatus: () => statuses[statuses.length - 1] }
 }
 
 test('/usage-guard shows each window with a bar, its thresholds and when it resets', async ($, on) => {
@@ -50,9 +70,9 @@ test('/usage-guard shows each window with a bar, its thresholds and when it rese
   console.log(`\n----- /usage-guard (정상) -----\n${shown.text}\n`)
 
   expect(shown.text).toContain('🟢 **켜짐**')
-  expect(shown.text).toContain('| 🟢 5시간 | `███████░░░` **72%** | 90% / 99% |')
+  expect(shown.text).toContain('| 🟢 5시간 | `███████░░░` **72%** | 90% |')
   expect(shown.text).toContain('2시간 13분 뒤')
-  expect(shown.text).toContain('| 🟢 주간 | `██░░░░░░░░` **23%** | 95% / 99% |')
+  expect(shown.text).toContain('| 🟢 주간 | `██░░░░░░░░` **23%** | 95% |')
   expect(shown.text).toContain('2일 15시간 뒤')
   expect(shown.isTextDisplayOnly).toBe(true)
   expect(shown.context).toBeUndefined()
@@ -64,8 +84,8 @@ test('before any reading the thresholds still show', async ($, on) => {
   const shown = await run()
   console.log(`\n----- /usage-guard (수치 없음) -----\n${shown.text}\n`)
 
-  expect(shown.text).toContain('| ⚪ 5시간 | 수치 없음 | 90% / 99% | — |')
-  expect(shown.text).toContain('| ⚪ 주간 | 수치 없음 | 95% / 99% | — |')
+  expect(shown.text).toContain('| ⚪ 5시간 | 수치 없음 | 90% | — |')
+  expect(shown.text).toContain('| ⚪ 주간 | 수치 없음 | 95% | — |')
   expect(shown.text).toContain('아직 사용량 수치를 받지 못했습니다')
 })
 
@@ -169,7 +189,8 @@ test('the app draws each window as a colored line in place of the table', async 
     expect(json).toContain(`"${'━'.repeat(18)}"`)
     expect(json).toContain('"warning"')
     expect(json).toContain('"success"')
-    expect(json).toContain('경고 90% · 차단 99%')
+    expect(json).toContain('"경고 90% · ')
+    expect(json).toContain('초기화 (1시간 뒤)')
   }
 })
 
@@ -180,7 +201,7 @@ test('rows without a reading draw an empty track', async ($, on) => {
   const tree = await (await mountOutput($, 'desktop', shown.text ?? '')).drawn()
   const json = JSON.stringify(tree)
   expect(json).toContain(`"${'━'.repeat(20)}"`)
-  expect(json).toContain('수치 없음 · 경고 90% · 차단 99%')
+  expect(json).toContain('"수치 없음 · 경고 90%"')
 })
 
 test('text in another shape is left for the engine to draw', async ($, on) => {
@@ -188,4 +209,72 @@ test('text in another shape is left for the engine to draw', async ($, on) => {
 
   const tree = await (await mountOutput($, 'desktop', 'usage-guard (켜짐) — 경고 5시간 90%')).drawn()
   expect(JSON.stringify(tree)).not.toContain('━')
+})
+
+
+test('the text view keeps the extra-usage block apart, with both choices and their risk', async ($, on) => {
+  const { run } = await setup($, on)
+
+  const shown = await run()
+  console.log(`\n----- /usage-guard (글, 차단 절) -----\n${shown.text}\n`)
+  expect(shown.text).toContain('**추가 사용량 차단 · 지금 99% (권장)**')
+  expect(shown.text).toContain('- **99% · 권장**: 한도 1% 전에 막아 추가 사용량이 나가지 않습니다.')
+  expect(shown.text).toContain('- **100%**: 한도를 끝까지 쓰고 막습니다. 위험:')
+  expect(shown.text).toContain('`/usage-guard block 100`')
+})
+
+test('the app draws the block as a card with a button per choice, the chosen one marked', async ($, on) => {
+  const { run } = await setup($, on)
+  const shown = await run()
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await mountOutput($, surface, shown.text ?? '')
+    const json = JSON.stringify(await ui.drawn())
+    expect(json).toContain('"✓ 99% · 권장"')
+    expect(json).toContain('"label":"100%"')
+    expect(json).toContain('위험: 사용량은 응답을 받은 뒤에야')
+    // 카드로 그린 말은 아래 글에 다시 나오지 않는다.
+    expect(json.split('한도를 끝까지 쓰고 막습니다.').length).toBe(2)
+  }
+  const tree = await (await mountOutput($, 'desktop', shown.text ?? '')).drawn()
+  console.log(`\n----- 그려진 차단 카드 (desktop) -----\n${preview(tree)}`)
+})
+
+test('pressing 100% saves the setting, redraws the card and moves the block', async ($, on) => {
+  const { run, configSets, toasts } = await setup($, on)
+  const shown = await run()
+  const ui = await mountOutput($, 'desktop', shown.text ?? '')
+
+  await ui.press({ key: 'block-100' } as never)
+
+  expect(configSets).toEqual([{ key: 'usage-guard.hardStopPercent', value: 100 }])
+  expect(toasts[toasts.length - 1]).toBe('usage-guard: 추가 사용량 차단을 100%로 바꿨습니다')
+  const json = JSON.stringify(await ui.drawn())
+  expect(json).toContain('"✓ 100%"')
+  expect(json).toContain('"label":"99% · 권장"')
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 99.5 }]))
+  const bash = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(JSON.stringify(bash)).not.toContain('추가 사용량 차단')
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 100 }]))
+  const blocked = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(JSON.stringify(blocked)).toContain('추가 사용량 차단')
+})
+
+test('/usage-guard block 100 works without buttons, and raising it lifts a block at once', async ($, on) => {
+  const { run, configSets } = await setup($, on)
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 99.5 }]))
+  expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls' }))).toContain('추가 사용량 차단')
+
+  const shown = await run('block 100')
+  expect(shown.text).toContain('🛡 추가 사용량 차단을 100%로 바꿨습니다.')
+  expect(shown.text).toContain('**추가 사용량 차단 · 지금 100%**')
+  expect(shown.context).toEqual(['usage-guard: 추가 사용량 차단 기준을 100%로 바꿨습니다.'])
+  expect(configSets).toEqual([{ key: 'usage-guard.hardStopPercent', value: 100 }])
+  expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls' }))).not.toContain('추가 사용량 차단')
+
+  const wrong = await run('block 98')
+  expect(wrong.text).toContain('❓ `/usage-guard block 99` 또는 `/usage-guard block 100`으로 쓰세요.')
+  expect(configSets.length).toBe(1)
 })

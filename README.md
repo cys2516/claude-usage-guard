@@ -6,7 +6,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 모델이 `get_usage`로 주기적으로 확인할 필요가 없습니다. 앱이 사용량이 바뀔 때마다(`session.measure`) 수치를 mod에 넘겨 주기 때문입니다. 그래서 확인하는 데 토큰이 들지 않습니다.
 
-- 버전: 0.2.2
+- 버전: 0.4.0
 - 필요한 것: Claude Code 2.1.335 이상(mod 기능), 구독 플랜(Pro·Max·Team 등). API 키로 쓰면 사용량 수치가 없어서 아무것도 하지 않습니다.
 
 ---
@@ -25,6 +25,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 - `/usage-guard off`: 이 세션에서 감시와 재시작 예약을 모두 멈춥니다. "더 작업하라"고 할 때 씁니다.
 - `/usage-guard on`: 감시를 다시 켭니다.
 - `/usage-guard cancel`: 재시작 예약만 지웁니다.
+- `/usage-guard block 99` / `/usage-guard block 100`: 추가 사용량 차단 기준을 고릅니다. 앱에서는 `/usage-guard` 화면의 "추가 사용량 차단" 카드에 있는 버튼으로도 고를 수 있습니다.
 
 알아 둘 점:
 
@@ -162,6 +163,8 @@ cmd /c "claude plugin configure usage-guard@local-mods --values-stdin < %TEMP%\u
 | `0` | 추가 사용량을 꺼 둔 계정 | 차단을 끕니다. 한도에 닿으면 Claude Code가 스스로 멈추므로 잃는 것이 거의 없습니다. |
 
 경고 기준(5시간·주간)은 이 값보다 낮게 둡니다. 경고에서 차단까지의 차이가 "정리"(커밋, 재개 문서)에 쓸 여유입니다.
+
+99와 100은 `/usage-guard` 화면의 "추가 사용량 차단" 카드에서 버튼으로 바로 고를 수 있습니다. 버튼을 그릴 수 없는 곳에서는 `/usage-guard block 99` 또는 `/usage-guard block 100`을 씁니다. 고른 값은 설정에 저장되어 다음 세션에도 남습니다. 0(끄기)은 위의 설정 방법으로 바꿉니다.
 
 ---
 

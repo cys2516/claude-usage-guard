@@ -14,6 +14,9 @@ const HEAVY_TOOLS = new Set([
 // 재시작 예약. 대화와 함께 남아서 mod를 다시 불러오거나 세션을 이어 열어도 유지된다.
 const resume = atom({ plugin: 'usage-guard', key: 'resume' } as const, null as Resume | null)
 
+// 이 세션에서 고른 추가 사용량 차단 기준. 그리는 쪽이 읽어 두므로, 고르면 다시 그려진다.
+const blockChoice = atom({ plugin: 'usage-guard', key: 'blockChoice' } as const, null as number | null)
+
 const CHECK_EVERY_MS = 60_000
 
 type Level = 'ok' | 'warn' | 'stop'
@@ -153,10 +156,66 @@ type Guard = {
   levelOf: (limit: SessionRateLimit) => Level
   worst: () => Level
   isPaused: () => boolean
-  hardStopText: string
+  hardStop: () => number
+  setHardStop: (value: number) => void
   blockHeavy: boolean
   autoResume: boolean
   resumeDelayMinutes: number
+}
+
+const stopText = (value: number): string => (value > 0 ? `${value}%` : '끔')
+
+const blockLabel = (value: number): string => {
+  if (value === 99) return '99% (권장)'
+  if (value === 100) return '100%'
+  if (value <= 0) return '꺼짐'
+
+  return `${value}% (직접 정한 값)`
+}
+
+// ── 추가 사용량 차단: 두 선택지의 차이와 위험 ─────────────────────
+// 글 출력과 앱 화면이 같은 말을 쓴다.
+const BLOCK_INTRO =
+  '추가 사용량(extra usage)이 켜진 계정은 한도 100%에 닿아도 멈추지 않고 유료로 계속 씁니다. 고른 비율에 닿으면 진행 중인 턴을 끊고 모든 도구를 막습니다.'
+
+const BLOCK_OPTIONS = [
+  {
+    value: 99,
+    title: '99% · 권장',
+    gain: '한도 1% 전에 막아 추가 사용량이 나가지 않습니다.',
+    risk: '대신 한도의 마지막 1%는 쓰지 못하고 남습니다. 응답 하나가 1% 넘게 쓰는 드문 경우에만 조금 나갈 수 있습니다.',
+    isRisky: false,
+  },
+  {
+    value: 100,
+    title: '100%',
+    gain: '한도를 끝까지 쓰고 막습니다.',
+    risk: '위험: 사용량은 응답을 받은 뒤에야 알 수 있어서, 한도를 넘긴 마지막 응답 하나만큼은 유료 추가 사용량으로 나갈 수 있습니다. 추가 사용량을 꺼 둔 계정이면 이 위험은 없습니다.',
+    isRisky: true,
+  },
+] as const
+
+// 추가 사용량 차단 기준을 바꾸고 설정에 저장한다. 실패하면 까닭을, 성공하면 undefined.
+async function chooseBlock($: EngineInterface, g: Guard, value: number): Promise<string | undefined> {
+  if (g.hardStop() !== value) {
+    try {
+      const rows = await $.config.list()
+      const row =
+        rows.find(r => r.key === 'usage-guard.hardStopPercent') ??
+        rows.find(r => r.key.startsWith('usage-guard') && r.key.endsWith('.hardStopPercent'))
+      if (row === undefined) return '설정 항목(hardStopPercent)을 찾지 못했습니다'
+      if (row.isLocked) return '관리 설정이 이 값을 잠가 두었습니다'
+      const result = (await $.config.set({ key: row.key, value })) as { deny?: string } | undefined
+      if (typeof result?.deny === 'string') return result.deny
+    } catch (error) {
+      return String(error)
+    }
+    g.setHardStop(value)
+  }
+  await update($, blockChoice, () => value)
+  await refreshStatus($, g).catch(() => undefined)
+
+  return undefined
 }
 
 // ── 상태 표시줄 ────────────────────────────────────────────────
@@ -168,7 +227,7 @@ async function refreshStatus($: EngineInterface, g: Guard): Promise<void> {
     .filter(({ level }) => level !== 'ok')
     .map(({ limit, level }) =>
       level === 'stop'
-        ? `${label(limit.kind)} ${limit.percentUsed}% (차단 ${g.hardStopText})`
+        ? `${label(limit.kind)} ${limit.percentUsed}% (차단 ${stopText(g.hardStop())})`
         : `${label(limit.kind)} ${limit.percentUsed}% (기준 ${g.warnAt(limit.kind)}%)`,
     )
   const resumePart = pending === null ? [] : [`⏰ ${clockText(pending.at)} 재시작 예약`]
@@ -216,7 +275,7 @@ async function statusView($: EngineInterface, g: Guard, headline?: string): Prom
 
   const rows = kinds.map(kind => {
     const limit = byKind.get(kind)
-    const thresholds = `${g.warnAt(kind)}% / ${g.hardStopText}`
+    const thresholds = `${g.warnAt(kind)}%`
     if (limit === undefined) return `| ⚪ ${label(kind)} | 수치 없음 | ${thresholds} | — |`
     const ms = resetMs(limit)
     const reset = ms === undefined ? '—' : `${clockText(ms)} · ${untilText(ms, now)}`
@@ -236,16 +295,23 @@ async function statusView($: EngineInterface, g: Guard, headline?: string): Prom
     ...(headline === undefined ? [] : [headline, '']),
     stateLine(g),
     '',
-    '| 창 | 사용량 | 경고 / 차단 | 초기화 |',
+    '| 창 | 사용량 | 경고 | 초기화 |',
     '|:--|:--|:--|:--|',
     ...rows,
     '',
     ...(byKind.size === 0
       ? ['_아직 사용량 수치를 받지 못했습니다. 응답을 한 번 받은 뒤 다시 보세요. API 키·게이트웨이로 쓰면 수치가 없습니다._', '']
       : []),
+    `**추가 사용량 차단 · 지금 ${blockLabel(g.hardStop())}**`,
+    '',
+    BLOCK_INTRO,
+    '',
+    ...BLOCK_OPTIONS.map(option => `- **${option.title}**: ${option.gain} ${option.risk}`),
+    '- **바꾸기**: `/usage-guard block 99` 또는 `/usage-guard block 100`',
+    '',
     `- **재시작 예약**: ${resumeLine}`,
     `- **설정**: 큰 작업 막기 ${g.blockHeavy ? '켬' : '끔'} · 자동 재시작 ${g.autoResume ? `켬 (초기화 ${g.resumeDelayMinutes}분 뒤)` : '끔'}`,
-    '- **명령**: `/usage-guard off` 감시 끄기 · `/usage-guard on` 다시 켜기 · `/usage-guard cancel` 재시작 예약만 지우기',
+    '- **명령**: `/usage-guard off` 감시 끄기 · `/usage-guard on` 다시 켜기 · `/usage-guard cancel` 재시작 예약만 지우기 · `/usage-guard block 99|100` 차단 기준 고르기',
   ].join('\n')
 }
 
@@ -271,7 +337,9 @@ const LEVEL_COLOR: Record<Level, string> = { ok: 'success', warn: 'warning', sto
 const cellWidth = (text: string): number =>
   [...text].reduce((sum, ch) => sum + ((ch.codePointAt(0) ?? 0) >= 0x1100 ? 2 : 1), 0)
 
-function parseView(text: string): { head: string; rows: DrawnRow[]; tail: string } | undefined {
+function parseView(
+  text: string,
+): { head: string; rows: DrawnRow[]; middle: string; hasBlock: boolean; tail: string } | undefined {
   const lines = text.split('\n')
   const first = lines.findIndex(line => line.startsWith('| 창 |'))
   if (first < 0) return undefined
@@ -286,9 +354,9 @@ function parseView(text: string): { head: string; rows: DrawnRow[]; tail: string
     const level = space < 0 ? undefined : ICON_LEVEL[name.slice(0, space)]
     if (level === undefined) return undefined
     const match = /\*\*([\d.]+)%\*\*/.exec(usage)
-    const [warn, stop] = thresholds.split(' / ')
+    const warn = thresholds.split(' / ')[0]
     const [clock, until] = reset.split(' · ')
-    const parts = [`경고 ${warn}`, `차단 ${stop}`]
+    const parts = [`경고 ${warn}`]
     if (reset !== '—') parts.push(until === undefined ? `${clock} 초기화` : `${clock} 초기화 (${until})`)
     rows.push({
       label: name.slice(space + 1),
@@ -299,17 +367,25 @@ function parseView(text: string): { head: string; rows: DrawnRow[]; tail: string
   }
   if (rows.length === 0) return undefined
 
+  // 추가 사용량 차단 절은 글 대신 고를 수 있는 카드로 따로 그린다.
+  const rest = lines.slice(end)
+  const blockStart = rest.findIndex(line => line.startsWith('**추가 사용량 차단'))
+  const blockEnd = rest.findIndex(line => line.startsWith('- **바꾸기**'))
+  const hasBlock = blockStart >= 0 && blockEnd > blockStart
+
   return {
     head: lines.slice(0, first).join('\n').trim(),
     rows,
-    tail: lines.slice(end).join('\n').trim(),
+    middle: hasBlock ? rest.slice(0, blockStart).join('\n').trim() : '',
+    hasBlock,
+    tail: (hasBlock ? rest.slice(blockEnd + 1) : rest).join('\n').trim(),
   }
 }
 
 export const register: Register = (on, options) => {
   const fiveHour = num(options.fiveHourPercent, 90)
   const weekly = num(options.weeklyPercent, 95)
-  const hardStop = num(options.hardStopPercent, 99)
+  let hardStop = num(options.hardStopPercent, 99)
   const blockHeavy = options.blockHeavyTools !== false
   const autoResume = options.autoResume !== false
   const resumeDelayMinutes = Math.max(0, num(options.resumeDelayMinutes, 3))
@@ -348,7 +424,15 @@ export const register: Register = (on, options) => {
     levelOf,
     worst,
     isPaused: () => isPaused,
-    hardStopText: hardStop > 0 ? `${hardStop}%` : '끔',
+    hardStop: () => hardStop,
+    setHardStop: (value: number) => {
+      hardStop = value
+      // 기준을 올려 막을 까닭이 없어진 창은 바로 풀어 준다. 내려서 새로 걸리는 창은 다음 측정이 알린다.
+      for (const [kind, limit] of lastLimits) {
+        const level = levelOf(limit)
+        if (RANK[level] < RANK[reached.get(kind) ?? 'ok']) reached.set(kind, level)
+      }
+    },
     blockHeavy,
     autoResume,
     resumeDelayMinutes,
@@ -358,7 +442,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'usage-guard',
       description:
-        '사용량 감시 상태 보기. "off"는 이 세션에서 감시와 재시작 예약을 멈추고, "on"은 다시 켜고, "cancel"은 재시작 예약만 지운다',
+        '사용량 감시 상태 보기. "off"는 이 세션에서 감시와 재시작 예약을 멈추고, "on"은 다시 켜고, "cancel"은 재시작 예약만 지운다. "block 99"·"block 100"은 추가 사용량 차단 기준을 고른다',
     })
     // 다시 불러왔거나 이어 연 세션에 예약이 남아 있으면 이어서 지켜본다.
     if ((await read($, resume)) !== null) {
@@ -507,6 +591,19 @@ export const register: Register = (on, options) => {
       modelNote = 'usage-guard: 재시작 예약을 지웠습니다.'
       headline =
         pending === null ? '지울 재시작 예약이 없습니다.' : `🗑 ${clockText(pending.at)} 재시작 예약을 지웠습니다.`
+    } else if (arg === 'block' || arg.startsWith('block ')) {
+      const value = Number(arg.slice('block'.length).trim())
+      if (value === 99 || value === 100) {
+        const deny = await chooseBlock($, guard, value)
+        if (deny === undefined) {
+          modelNote = `usage-guard: 추가 사용량 차단 기준을 ${value}%로 바꿨습니다.`
+          headline = `🛡 추가 사용량 차단을 ${blockLabel(value)}로 바꿨습니다.`
+        } else {
+          headline = `❗ 추가 사용량 차단을 바꾸지 못했습니다: ${deny}`
+        }
+      } else {
+        headline = '❓ `/usage-guard block 99` 또는 `/usage-guard block 100`으로 쓰세요.'
+      }
     } else if (arg !== '') {
       headline = `❓ \`${arg}\`는 모르는 인자입니다. \`off\` · \`on\` · \`cancel\` 중 하나를 쓰세요.`
     }
@@ -525,12 +622,12 @@ export const register: Register = (on, options) => {
     }
   })
 
-  on('ui.render', { component: 'CommandOutput', props: { command: 'usage-guard' } }, ($, e, next) => {
+  on('ui.render', { component: 'CommandOutput', props: { command: 'usage-guard' } }, async ($, e, next) => {
     if (e.props.isErrored) return next(e)
     const view = parseView(e.props.text)
     if (view === undefined) return next(e)
 
-    const { Box, Markdown, Text } = $.ui.resolve(e)
+    const { Box, Button, Markdown, Text } = $.ui.resolve(e)
     const labelWidth = Math.max(...view.rows.map(row => cellWidth(row.label)))
 
     const rows = view.rows.map(row => {
@@ -570,11 +667,77 @@ export const register: Register = (on, options) => {
       )
     })
 
+    // 추가 사용량 차단 카드: 지금 값, 두 선택지의 차이와 위험, 고르는 버튼.
+    const card: unknown[] = []
+    if (view.hasBlock) {
+      await read($, blockChoice) // 고르면 다시 그리도록 읽어 둔다.
+      const chosen = guard.hardStop()
+      const choices = BLOCK_OPTIONS.map(option => {
+        const isChosen = option.value === chosen
+
+        return h(
+          Box,
+          { flexDirection: 'row', gap: 2 },
+          h(
+            Box,
+            { minWidth: 16 },
+            h(Button, {
+              key: `block-${option.value}`,
+              label: isChosen ? `✓ ${option.title}` : option.title,
+              variant: isChosen ? 'primary' : 'secondary',
+              onPress: async () => {
+                const deny = await chooseBlock($, guard, option.value)
+                $.ui.toast(
+                  deny === undefined
+                    ? `usage-guard: 추가 사용량 차단을 ${option.value}%로 바꿨습니다`
+                    : `usage-guard: 바꾸지 못했습니다 — ${deny}`,
+                )
+              },
+            }),
+          ),
+          h(
+            Box,
+            { flexDirection: 'column', flexShrink: 1 },
+            h(Text, null, option.gain),
+            h(Text, option.isRisky ? { color: 'warning' } : { dimColor: true }, option.risk),
+          ),
+        )
+      })
+      const warns = [guard.warnAt('five_hour'), guard.warnAt('seven_day')]
+      const isTooClose = chosen > 0 && warns.some(warn => warn !== undefined && warn >= chosen)
+      card.push(
+        h(
+          Box,
+          { flexDirection: 'column', borderStyle: 'round', borderDimColor: true, paddingX: 1, gap: 1 },
+          h(
+            Box,
+            { flexDirection: 'row', gap: 1 },
+            h(Text, { bold: true }, '추가 사용량 차단'),
+            h(Text, { dimColor: true }, `· 지금 ${blockLabel(chosen)}`),
+          ),
+          h(Text, { dimColor: true }, BLOCK_INTRO),
+          ...choices,
+          ...(chosen === 99 || chosen === 100
+            ? []
+            : [
+                h(
+                  Text,
+                  { dimColor: true },
+                  chosen <= 0 ? '지금은 꺼져 있습니다. 위에서 고르면 켜집니다.' : `지금은 직접 정한 ${chosen}%입니다. 위에서 고르면 바뀝니다.`,
+                ),
+              ]),
+          ...(isTooClose ? [h(Text, { color: 'warning' }, '경고 기준이 차단 기준보다 낮아야 정리할 여유가 생깁니다.')] : []),
+        ),
+      )
+    }
+
     return h(
       Box,
       { flexDirection: 'column', gap: 1 },
       ...(view.head === '' ? [] : [h(Markdown, { text: view.head })]),
       h(Box, { flexDirection: 'column' }, ...rows),
+      ...(view.middle === '' ? [] : [h(Markdown, { text: view.middle })]),
+      ...card,
       ...(view.tail === '' ? [] : [h(Markdown, { text: view.tail })]),
     )
   })

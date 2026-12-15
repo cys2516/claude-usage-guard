@@ -8,6 +8,10 @@ export type Resume = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'usage-guard': { resume: Resume | null }
+    'usage-guard': {
+      resume: Resume | null
+      /** 이 세션에서 고른 추가 사용량 차단 기준(%). 고르기 전에는 null. */
+      blockChoice: number | null
+    }
   }
 }
