@@ -38,10 +38,17 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 ## 2. 다른 PC에 설치하기
 
-### 2-1. 파일 옮기기
+### 2-1. 파일 받기
 
-`usage-guard-0.2.0.zip`(또는 이 `usage-guard` 폴더 전체)을 새 PC로 옮깁니다. USB, 클라우드 드라이브, 메일 무엇이든 됩니다.
-그리고 아래 위치에 풀어 둡니다. 다른 곳에 두어도 동작은 하지만, 이 위치를 권장합니다.
+**방법 1: git으로 받기 (권장).** 나중에 `git pull` 한 줄로 업데이트할 수 있습니다(4장). 저장소가 공개라 GitHub 로그인은 필요 없습니다.
+
+```powershell
+git clone https://github.com/cys2516/claude-usage-guard.git "$env:USERPROFILE\.claude\local-plugins\usage-guard"
+```
+
+**방법 2: 폴더 옮기기.** git이 없으면 이 `usage-guard` 폴더 전체(또는 그 zip)를 새 PC로 옮깁니다. USB, 클라우드 드라이브, 메일 무엇이든 됩니다.
+
+어느 방법이든 아래 위치에 둡니다. 다른 곳에 두어도 동작은 하지만, 이 위치를 권장합니다.
 
 ```
 %USERPROFILE%\.claude\local-plugins\usage-guard\
@@ -55,10 +62,10 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 > ⚠ 이 폴더 자체가 로컬 마켓플레이스로 등록됩니다. 설치한 뒤에 **지우거나 옮기지 마세요.**
 > 옮겨야 한다면 제거(4장)하고 새 위치에서 다시 설치합니다.
 
-PowerShell에서 zip을 푸는 예:
+zip으로 옮겼다면 PowerShell에서 이렇게 풉니다(zip 안에 `usage-guard` 폴더가 들어 있는 경우, 파일 이름은 받은 것에 맞춥니다).
 
 ```powershell
-Expand-Archive -Path "$HOME\Downloads\usage-guard-0.2.0.zip" -DestinationPath "$env:USERPROFILE\.claude\local-plugins" -Force
+Expand-Archive -Path "$HOME\Downloads\usage-guard.zip" -DestinationPath "$env:USERPROFILE\.claude\local-plugins" -Force
 ```
 
 ### 2-2. 설치 (방법 A: 스크립트, 권장)
@@ -170,7 +177,39 @@ cmd /c "claude plugin configure usage-guard@local-mods --values-stdin < %TEMP%\u
 
 ## 4. 업데이트와 제거
 
-**업데이트:** 새 버전 파일로 폴더 내용을 덮어쓴 뒤 `install.ps1`을 다시 실행하고, 앱을 다시 시작합니다.
+**업데이트:**
+
+1. 새 파일을 받습니다.
+   - **git으로 받았다면**(폴더에 `.git`이 있으면):
+
+     ```powershell
+     git -C "$env:USERPROFILE\.claude\local-plugins\usage-guard" pull
+     ```
+
+   - **폴더를 옮겨 설치했다면:** 옛 폴더는 이름을 바꿔 백업으로 두고, 같은 위치에 git으로 새로 받습니다. 마켓플레이스가 이 경로로 등록되어 있어서 위치가 같아야 합니다. 다음부터는 `git pull`만 하면 됩니다.
+
+     ```powershell
+     Rename-Item "$env:USERPROFILE\.claude\local-plugins\usage-guard" usage-guard-old
+     ```
+
+     ```powershell
+     git clone https://github.com/cys2516/claude-usage-guard.git "$env:USERPROFILE\.claude\local-plugins\usage-guard"
+     ```
+
+     git이 없으면 새 버전 파일로 폴더 내용을 덮어씁니다.
+
+2. `install.ps1`을 다시 실행합니다. `-AddClaudeMd`는 붙이지 않아도 됩니다.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.claude\local-plugins\usage-guard\install.ps1"
+   ```
+
+3. 앱을 다시 시작하고 `/usage-guard`로 확인합니다.
+
+업데이트해도 그대로인 것:
+
+- **설정값:** 스크립트는 비어 있는 값만 채웁니다. 기본값이 바뀌어도 이미 정한 값은 바뀌지 않습니다. 새 값을 쓰려면 3장처럼 직접 바꿉니다.
+- **CLAUDE.md:** 이미 usage-guard 규칙이 있으면 건너뜁니다. 기준 %를 바꿨다면 CLAUDE.md의 사용량 관리 부분도 직접 고칩니다.
 
 **제거:**
 
