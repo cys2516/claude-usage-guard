@@ -6,7 +6,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 모델이 `get_usage`로 주기적으로 확인할 필요가 없습니다. 앱이 사용량이 바뀔 때마다(`session.measure`) 수치를 mod에 넘겨 주기 때문입니다. 그래서 확인하는 데 토큰이 들지 않습니다.
 
-- 버전: 0.4.1
+- 버전: 0.5.0
 - 필요한 것: Claude Code 2.1.335 이상(mod 기능), 구독 플랜(Pro·Max·Team 등). API 키로 쓰면 사용량 수치가 없어서 아무것도 하지 않습니다.
 
 ---
@@ -26,6 +26,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 - `/usage-guard on`: 감시를 다시 켭니다.
 - `/usage-guard cancel`: 재시작 예약만 지웁니다.
 - `/usage-guard block 99` / `/usage-guard block 100`: 추가 사용량 차단 기준을 고릅니다. 앱에서는 `/usage-guard` 화면의 "추가 사용량 차단" 카드에 있는 버튼으로도 고를 수 있습니다.
+- `/usage-guard update`: GitHub에서 새 버전을 받고 플러그인을 다시 불러옵니다. 설치된 폴더를 git으로 받았을 때만 됩니다(4장).
 
 알아 둘 점:
 
@@ -177,7 +178,23 @@ cmd /c "claude plugin configure usage-guard@local-mods --values-stdin < %TEMP%\u
 
 ## 4. 업데이트와 제거
 
-**업데이트:**
+**업데이트 (쉬운 방법): `/usage-guard update`**
+
+Claude Code에서 `/usage-guard update`를 입력합니다. 0.5.0부터 쓸 수 있습니다.
+
+1. 설치된 폴더에서 `git pull --ff-only`로 새 버전을 받습니다.
+2. 받은 결과를 보여 줍니다. 예: `usage-guard 업데이트: 0.4.1 → 0.5.0`과 받은 커밋 목록. 새것이 없으면 `이미 최신입니다`라고 나옵니다.
+3. 1초쯤 뒤 `/reload-plugins`를 실행해 새 버전을 적용합니다. 화면이 그대로면 `/reload-plugins`를 직접 입력합니다.
+
+알아 둘 점:
+
+- **git으로 받은 폴더에서만 됩니다.** 폴더에 `.git`이 없으면(zip으로 옮긴 경우) 아래 "손으로 업데이트"로 한 번 git으로 받아 두면, 그다음부터 이 명령을 쓸 수 있습니다.
+- **0.4.x 이하에서는 처음 한 번은 손으로 받습니다.** 그 버전에는 이 명령이 없기 때문입니다.
+- **폴더에 직접 고친 파일이 있으면 받지 않고 멈춥니다.** 고친 내용을 덮어쓰지 않으려는 것입니다. 고친 파일 목록이 나오니, 되돌리거나 커밋한 뒤 다시 실행합니다.
+- **다시 불러오면 이 세션의 `/usage-guard off` 상태가 풀립니다.** 재시작 예약은 남습니다.
+- `install.ps1`은 다시 돌리지 않습니다. 플러그인을 폴더에서 바로 읽으므로 새 파일만 받으면 됩니다. 새 버전에 새 설정이 생겨도 값을 정하지 않은 동안은 기본값으로 동작합니다.
+
+**업데이트 (손으로):**
 
 1. 새 파일을 받습니다.
    - **git으로 받았다면**(폴더에 `.git`이 있으면):
@@ -247,5 +264,6 @@ claude plugin marketplace remove local-mods
 | `types/index.d.ts` | 재시작 예약을 담는 상태의 타입 |
 | `tests/usage-guard.test.ts` | 동작 테스트. `claude plugin test .` 로 실행합니다 |
 | `tests/ui.test.ts` | 화면(표·상태 표시줄·알림) 테스트. 출력 예시도 찍어 줍니다 |
+| `tests/update.test.ts` | `/usage-guard update` 테스트. git은 흉내 내므로 진짜 폴더나 네트워크에 닿지 않습니다 |
 | `install.ps1` | 설치/업데이트 스크립트 |
 | `claude-md-snippet.md` | CLAUDE.md에 넣을 사용량 규칙 |

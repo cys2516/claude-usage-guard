@@ -311,7 +311,130 @@ async function statusView($: EngineInterface, g: Guard, headline?: string): Prom
     '',
     `- **재시작 예약**: ${resumeLine}`,
     `- **설정**: 큰 작업 막기 ${g.blockHeavy ? '켬' : '끔'} · 자동 재시작 ${g.autoResume ? `켬 (초기화 ${g.resumeDelayMinutes}분 뒤)` : '끔'}`,
-    '- **명령**: `/usage-guard off` 감시 끄기 · `/usage-guard on` 다시 켜기 · `/usage-guard cancel` 재시작 예약만 지우기 · `/usage-guard block 99|100` 차단 기준 고르기',
+    '- **명령**: `/usage-guard off` 감시 끄기 · `/usage-guard on` 다시 켜기 · `/usage-guard cancel` 재시작 예약만 지우기 · `/usage-guard block 99|100` 차단 기준 고르기 · `/usage-guard update` 새 버전 받기',
+  ].join('\n')
+}
+
+// ── /usage-guard update: 설치된 폴더(git clone)에서 새 버전을 받는다 ───────────────────
+
+type GitResult = { exitCode: number; stdout: string; stderr: string }
+
+// git이 로그인 창을 띄우고 멈추지 않게 GIT_TERMINAL_PROMPT=0 으로 돌린다.
+async function git($: EngineInterface, root: string, args: string[], timeoutMs = 30_000): Promise<GitResult> {
+  const result = await $.process.run(['git', '-C', root, ...args], {
+    env: { GIT_TERMINAL_PROMPT: '0' },
+    timeoutMs,
+  })
+  // 앞 공백은 남긴다: `git status --porcelain`의 첫 칸(' M')이 뜻을 가진다.
+  const clean = (text: string): string => text.replace(/\r/g, '').trimEnd()
+
+  return { exitCode: result.exitCode, stdout: clean(result.stdout), stderr: clean(result.stderr) }
+}
+
+async function versionAt($: EngineInterface, root: string, rev: string): Promise<string> {
+  const shown = await git($, root, ['show', `${rev}:.claude-plugin/plugin.json`]).catch(() => undefined)
+  if (shown === undefined || shown.exitCode !== 0) return '?'
+  try {
+    const version: unknown = JSON.parse(shown.stdout).version
+
+    return typeof version === 'string' ? version : '?'
+  } catch {
+    return '?'
+  }
+}
+
+const firstLines = (text: string, count = 3): string =>
+  text
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .slice(0, count)
+    .join(' / ')
+
+// 받은 뒤 플러그인을 다시 불러온다. command.run 훅 안에서는 다른 명령을 부를 수 없으므로
+// (엔진이 "자기 턴을 기다리게 된다"며 거절한다) 이 명령이 끝난 뒤 타이머로 부른다.
+// 엔진이 그래도 거절하면 직접 입력하라고 알린다.
+const RELOAD_DELAY_MS = 1_000
+
+function reloadSoon($: EngineInterface): void {
+  $.clock.after(RELOAD_DELAY_MS, () => {
+    $.command.run({ command: 'reload-plugins' }).catch(() => {
+      $.ui.toast('usage-guard: 다시 불러오지 못했습니다. /reload-plugins 를 입력하세요')
+    })
+  })
+}
+
+async function canReload($: EngineInterface): Promise<boolean> {
+  const commands = await $.command.list().catch(() => [])
+
+  return commands.some(command => command.name === 'reload-plugins')
+}
+
+async function updateFromGit($: EngineInterface): Promise<string> {
+  const root = $.plugin.root
+  const failed = (why: string, ...more: string[]): string =>
+    [`❗ **업데이트하지 못했습니다** — ${why}`, '', ...more].join('\n')
+
+  const inside = await git($, root, ['rev-parse', '--is-inside-work-tree']).catch(() => undefined)
+  if (inside === undefined) {
+    return failed('git을 실행하지 못했습니다.', 'git이 설치되어 있고 PATH에 있는지 확인하세요.')
+  }
+  if (inside.exitCode !== 0 || inside.stdout !== 'true') {
+    return failed(
+      '이 폴더는 git으로 받은 것이 아닙니다.',
+      `- 폴더: \`${root}\``,
+      '- README의 "4. 업데이트와 제거"를 따라 한 번 git으로 받아 두면, 그다음부터 이 명령을 쓸 수 있습니다.',
+    )
+  }
+
+  // 직접 고친 파일이 있으면 덮어쓰지 않도록 멈춘다. git이 모르는 새 파일은 막지 않는다.
+  const status = await git($, root, ['status', '--porcelain', '--untracked-files=no'])
+  if (status.exitCode !== 0) return failed('폴더 상태를 읽지 못했습니다.', firstLines(status.stderr))
+  if (status.stdout !== '') {
+    const files = status.stdout.split('\n').map(line => line.slice(3))
+    const shown = files.slice(0, 5).map(file => `- \`${file}\``)
+    if (files.length > 5) shown.push(`- 외 ${files.length - 5}개`)
+
+    return failed(
+      '이 폴더에 직접 고친 파일이 있습니다.',
+      ...shown,
+      '',
+      `덮어쓰지 않으려고 멈췄습니다. \`${root}\`에서 고친 내용을 되돌리거나 커밋한 뒤 다시 실행하세요.`,
+    )
+  }
+
+  const before = await git($, root, ['rev-parse', '--short', 'HEAD'])
+  const oldVersion = await versionAt($, root, 'HEAD')
+  const pulled = await git($, root, ['pull', '--ff-only'], 120_000).catch(() => undefined)
+  if (pulled === undefined) return failed('받는 데 너무 오래 걸려 멈췄습니다.', '네트워크를 확인한 뒤 다시 실행하세요.')
+  if (pulled.exitCode !== 0) return failed('GitHub에서 받지 못했습니다.', firstLines(pulled.stderr || pulled.stdout))
+
+  const after = await git($, root, ['rev-parse', '--short', 'HEAD'])
+  if (after.stdout === before.stdout) {
+    return `✅ **이미 최신입니다** — ${oldVersion} · \`${after.stdout}\``
+  }
+
+  const newVersion = await versionAt($, root, 'HEAD')
+  const log = await git($, root, ['log', '--format=%h %s', `${before.stdout}..${after.stdout}`])
+  const commits = log.stdout.split('\n').filter(line => line !== '')
+  const listed = commits.slice(0, 10).map(line => {
+    const space = line.indexOf(' ')
+
+    return `- \`${line.slice(0, space)}\` ${line.slice(space + 1)}`
+  })
+  if (commits.length > 10) listed.push(`- 외 ${commits.length - 10}개`)
+
+  const reloading = await canReload($)
+  if (reloading) reloadSoon($)
+
+  return [
+    `⬆ **usage-guard 업데이트: ${oldVersion} → ${newVersion}**`,
+    '',
+    `받은 커밋 ${commits.length}개:`,
+    ...listed,
+    '',
+    reloading
+      ? '곧 다시 불러옵니다. 화면이 그대로면 `/reload-plugins`를 입력하세요. 다시 불러오면 이 세션의 `/usage-guard off` 상태는 풀립니다.'
+      : '`/reload-plugins`를 입력하면 새 버전이 적용됩니다. 다시 불러오면 이 세션의 `/usage-guard off` 상태는 풀립니다.',
   ].join('\n')
 }
 
@@ -442,7 +565,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'usage-guard',
       description:
-        '사용량 감시 상태 보기. "off"는 이 세션에서 감시와 재시작 예약을 멈추고, "on"은 다시 켜고, "cancel"은 재시작 예약만 지운다. "block 99"·"block 100"은 추가 사용량 차단 기준을 고른다',
+        '사용량 감시 상태 보기. "off"는 이 세션에서 감시와 재시작 예약을 멈추고, "on"은 다시 켜고, "cancel"은 재시작 예약만 지운다. "block 99"·"block 100"은 추가 사용량 차단 기준을 고르고, "update"는 설치된 폴더에서 git으로 새 버전을 받는다',
     })
     // 다시 불러왔거나 이어 연 세션에 예약이 남아 있으면 이어서 지켜본다.
     if ((await read($, resume)) !== null) {
@@ -568,6 +691,17 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'usage-guard' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
+
+    // update는 상태 표 대신 받은 결과만 보여 준다. 모델에게는 아무것도 전하지 않는다.
+    if (arg === 'update') {
+      const text = await updateFromGit($).catch(
+        (error: unknown) =>
+          `❗ **업데이트하지 못했습니다** — ${error instanceof Error ? error.message : String(error)}`,
+      )
+
+      return { text, isTextDisplayOnly: true }
+    }
+
     let headline: string | undefined
     // off·on·cancel 뒤에 모델이 읽는 말. 화면 표가 바뀌어도 모델에게 가는 말은 예전 그대로 둔다.
     let modelNote: string | undefined
@@ -605,7 +739,7 @@ export const register: Register = (on, options) => {
         headline = '❓ `/usage-guard block 99` 또는 `/usage-guard block 100`으로 쓰세요.'
       }
     } else if (arg !== '') {
-      headline = `❓ \`${arg}\`는 모르는 인자입니다. \`off\` · \`on\` · \`cancel\` 중 하나를 쓰세요.`
+      headline = `❓ \`${arg}\`는 모르는 인자입니다. \`off\` · \`on\` · \`cancel\` · \`block 99|100\` · \`update\` 중 하나를 쓰세요.`
     }
 
     if (headline !== undefined) await refreshStatus($, guard).catch(() => undefined)
