@@ -384,7 +384,7 @@ function parseView(
 
 export const register: Register = (on, options) => {
   const fiveHour = num(options.fiveHourPercent, 90)
-  const weekly = num(options.weeklyPercent, 95)
+  const weekly = num(options.weeklyPercent, 98)
   let hardStop = num(options.hardStopPercent, 99)
   const blockHeavy = options.blockHeavyTools !== false
   const autoResume = options.autoResume !== false

@@ -72,7 +72,7 @@ test('/usage-guard shows each window with a bar, its thresholds and when it rese
   expect(shown.text).toContain('🟢 **켜짐**')
   expect(shown.text).toContain('| 🟢 5시간 | `███████░░░` **72%** | 90% |')
   expect(shown.text).toContain('2시간 13분 뒤')
-  expect(shown.text).toContain('| 🟢 주간 | `██░░░░░░░░` **23%** | 95% |')
+  expect(shown.text).toContain('| 🟢 주간 | `██░░░░░░░░` **23%** | 98% |')
   expect(shown.text).toContain('2일 15시간 뒤')
   expect(shown.isTextDisplayOnly).toBe(true)
   expect(shown.context).toBeUndefined()
@@ -85,7 +85,7 @@ test('before any reading the thresholds still show', async ($, on) => {
   console.log(`\n----- /usage-guard (수치 없음) -----\n${shown.text}\n`)
 
   expect(shown.text).toContain('| ⚪ 5시간 | 수치 없음 | 90% | — |')
-  expect(shown.text).toContain('| ⚪ 주간 | 수치 없음 | 95% | — |')
+  expect(shown.text).toContain('| ⚪ 주간 | 수치 없음 | 98% | — |')
   expect(shown.text).toContain('아직 사용량 수치를 받지 못했습니다')
 })
 

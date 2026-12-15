@@ -69,7 +69,7 @@ Write-Host '3/3 설정값 저장(이미 정한 값은 그대로 둠)'
 $current = (& claude plugin configure $pluginId --json) -join "`n"
 $defaults = [ordered]@{
     fiveHourPercent    = '90'
-    weeklyPercent      = '95'
+    weeklyPercent      = '98'
     hardStopPercent    = '99'
     blockHeavyTools    = 'true'
     autoResume         = 'true'

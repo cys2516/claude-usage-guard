@@ -6,7 +6,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 모델이 `get_usage`로 주기적으로 확인할 필요가 없습니다. 앱이 사용량이 바뀔 때마다(`session.measure`) 수치를 mod에 넘겨 주기 때문입니다. 그래서 확인하는 데 토큰이 들지 않습니다.
 
-- 버전: 0.4.0
+- 버전: 0.4.1
 - 필요한 것: Claude Code 2.1.335 이상(mod 기능), 구독 플랜(Pro·Max·Team 등). API 키로 쓰면 사용량 수치가 없어서 아무것도 하지 않습니다.
 
 ---
@@ -15,7 +15,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 | 상황 | 동작 |
 | --- | --- |
-| 경고 기준에 닿음 (기본: 5시간 90%, 주간 95%) | 화면 알림과 상태 표시줄에 `⚠ 사용량 경고 · 5시간 91% (기준 90%) · 큰 작업 막힘`처럼 띄우고, 세션에 `[usage-guard] … 정리한 뒤 멈춰라` 메모를 넣습니다. 에이전트·워크플로·새 세션은 막습니다. |
+| 경고 기준에 닿음 (기본: 5시간 90%, 주간 98%) | 화면 알림과 상태 표시줄에 `⚠ 사용량 경고 · 5시간 91% (기준 90%) · 큰 작업 막힘`처럼 띄우고, 세션에 `[usage-guard] … 정리한 뒤 멈춰라` 메모를 넣습니다. 에이전트·워크플로·새 세션은 막습니다. |
 | 추가 사용량 차단 기준에 닿음 (기본: 99%) | 진행 중인 턴을 끊고 모든 도구 호출을 막습니다. 유료 추가 사용량으로 넘어가지 않게 하는 안전장치입니다. 99%와 100% 중 고르는 법은 [3. 설정 바꾸기](#3-설정-바꾸기)에 있습니다. |
 | 사용량 창이 초기화됨 | 작업 중에 멈췄던 경우에만, 초기화 시각 + 3분에 "재개 문서를 확인하고 남은 작업을 이어가라" 프롬프트를 보냅니다. 막았던 도구도 이때 풀립니다. |
 
@@ -97,7 +97,7 @@ claude plugin install usage-guard@local-mods --scope user
 설정값은 파일로 넘깁니다. Windows PowerShell 5.1에서 `'…' | claude …`처럼 파이프로 넘기면 claude가 JSON으로 읽지 못합니다.
 
 ```powershell
-Set-Content "$env:TEMP\ug.json" '{"fiveHourPercent":"90","weeklyPercent":"95","hardStopPercent":"99","blockHeavyTools":"true","autoResume":"true","resumeDelayMinutes":"3"}' -Encoding ascii
+Set-Content "$env:TEMP\ug.json" '{"fiveHourPercent":"90","weeklyPercent":"98","hardStopPercent":"99","blockHeavyTools":"true","autoResume":"true","resumeDelayMinutes":"3"}' -Encoding ascii
 ```
 
 ```powershell
@@ -132,7 +132,7 @@ claude plugin list
 | 키 | 기본값 | 뜻 |
 | --- | --- | --- |
 | `fiveHourPercent` | 90 | 5시간 사용량 경고 기준(%) |
-| `weeklyPercent` | 95 | 주간 사용량 경고 기준(%). 모델별 주간 한도에도 같이 적용됩니다 |
+| `weeklyPercent` | 98 | 주간 사용량 경고 기준(%). 모델별 주간 한도에도 같이 적용됩니다 |
 | `hardStopPercent` | 99 | 추가 사용량 차단 기준(%). 99와 100 중 고르는 법은 아래에 있습니다. 0이면 끕니다 |
 | `blockHeavyTools` | true | 경고 뒤 에이전트·워크플로·새 세션 막기 |
 | `autoResume` | true | 초기화 뒤 자동 재시작 |

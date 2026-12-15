@@ -44,9 +44,9 @@ test('weekly uses its own threshold', async ($, on) => {
   stubEngine(on)
   const session = mock.session(on)
 
-  await $.session.measure(measure([{ kind: 'seven_day', percentUsed: 93 }]))
+  await $.session.measure(measure([{ kind: 'seven_day', percentUsed: 97 }]))
   expect(session.appended().length).toBe(0)
-  await $.session.measure(measure([{ kind: 'seven_day', percentUsed: 95 }]))
+  await $.session.measure(measure([{ kind: 'seven_day', percentUsed: 98 }]))
   expect(session.appended().length).toBe(1)
 })
 
@@ -167,7 +167,7 @@ test('the later window decides when to resume', async ($, on) => {
   await $.session.measure(
     measure([
       { kind: 'five_hour', percentUsed: 92, resetsAt: '2026-12-04T01:00:00Z' },
-      { kind: 'seven_day', percentUsed: 96, resetsAt: '2026-12-05T00:00:00Z' },
+      { kind: 'seven_day', percentUsed: 98, resetsAt: '2026-12-05T00:00:00Z' },
     ]),
   )
   await clock.advance(2 * 60 * 60_000)
