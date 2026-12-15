@@ -16,12 +16,12 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 | 상황 | 동작 |
 | --- | --- |
 | 경고 기준에 닿음 (기본: 5시간 90%, 주간 95%) | 화면 알림과 상태 표시줄에 `⚠ 사용량 경고 · 5시간 91% (기준 90%) · 큰 작업 막힘`처럼 띄우고, 세션에 `[usage-guard] … 정리한 뒤 멈춰라` 메모를 넣습니다. 에이전트·워크플로·새 세션은 막습니다. |
-| 강제 중지 기준에 닿음 (기본: 98%) | 진행 중인 턴을 끊고 모든 도구 호출을 막습니다. 유료 사용량으로 넘어가지 않게 하는 마지막 안전장치입니다. |
+| 추가 사용량 차단 기준에 닿음 (기본: 99%) | 진행 중인 턴을 끊고 모든 도구 호출을 막습니다. 유료 추가 사용량으로 넘어가지 않게 하는 안전장치입니다. 99%와 100% 중 고르는 법은 [3. 설정 바꾸기](#3-설정-바꾸기)에 있습니다. |
 | 사용량 창이 초기화됨 | 작업 중에 멈췄던 경우에만, 초기화 시각 + 3분에 "재개 문서를 확인하고 남은 작업을 이어가라" 프롬프트를 보냅니다. 막았던 도구도 이때 풀립니다. |
 
 명령:
 
-- `/usage-guard`: 창마다 사용량 막대·비율, 경고/중지 기준, 초기화 시각(남은 시간)을 보여 주고(앱에서는 테마 색 초록·노랑·빨강 막대로, 그릴 수 없는 곳에서는 글 표로), 켜짐·경고·강제 중지·꺼짐 상태와 재시작 예약, 설정을 함께 보여 줍니다.
+- `/usage-guard`: 창마다 사용량 막대·비율, 경고/차단 기준, 초기화 시각(남은 시간)을 보여 주고(앱에서는 테마 색 초록·노랑·빨강 막대로, 그릴 수 없는 곳에서는 글 표로), 켜짐·경고·추가 사용량 차단·꺼짐 상태와 재시작 예약, 설정을 함께 보여 줍니다.
 - `/usage-guard off`: 이 세션에서 감시와 재시작 예약을 모두 멈춥니다. "더 작업하라"고 할 때 씁니다.
 - `/usage-guard on`: 감시를 다시 켭니다.
 - `/usage-guard cancel`: 재시작 예약만 지웁니다.
@@ -96,7 +96,7 @@ claude plugin install usage-guard@local-mods --scope user
 설정값은 파일로 넘깁니다. Windows PowerShell 5.1에서 `'…' | claude …`처럼 파이프로 넘기면 claude가 JSON으로 읽지 못합니다.
 
 ```powershell
-Set-Content "$env:TEMP\ug.json" '{"fiveHourPercent":"90","weeklyPercent":"95","hardStopPercent":"98","blockHeavyTools":"true","autoResume":"true","resumeDelayMinutes":"3"}' -Encoding ascii
+Set-Content "$env:TEMP\ug.json" '{"fiveHourPercent":"90","weeklyPercent":"95","hardStopPercent":"99","blockHeavyTools":"true","autoResume":"true","resumeDelayMinutes":"3"}' -Encoding ascii
 ```
 
 ```powershell
@@ -132,7 +132,7 @@ claude plugin list
 | --- | --- | --- |
 | `fiveHourPercent` | 90 | 5시간 사용량 경고 기준(%) |
 | `weeklyPercent` | 95 | 주간 사용량 경고 기준(%). 모델별 주간 한도에도 같이 적용됩니다 |
-| `hardStopPercent` | 98 | 강제 중지 기준(%). 0이면 끕니다 |
+| `hardStopPercent` | 99 | 추가 사용량 차단 기준(%). 99와 100 중 고르는 법은 아래에 있습니다. 0이면 끕니다 |
 | `blockHeavyTools` | true | 경고 뒤 에이전트·워크플로·새 세션 막기 |
 | `autoResume` | true | 초기화 뒤 자동 재시작 |
 | `resumeDelayMinutes` | 3 | 초기화 시각에서 몇 분 뒤에 재시작할지 |
@@ -149,6 +149,19 @@ Set-Content "$env:TEMP\ug.json" '{"fiveHourPercent":"85"}' -Encoding ascii
 ```powershell
 cmd /c "claude plugin configure usage-guard@local-mods --values-stdin < %TEMP%\ug.json"
 ```
+
+### 추가 사용량 차단: 99%와 100% 고르기
+
+추가 사용량(extra usage)이 켜진 계정은 한도(100%)에 닿아도 멈추지 않고 유료로 계속 씁니다. `hardStopPercent`는 그 전에 턴을 끊고 모든 도구 호출을 막습니다.
+다만 mod는 응답을 받은 뒤에야 사용량을 알 수 있습니다. 그래서 기준을 넘긴 마지막 응답 하나만큼 늦게 알아챕니다.
+
+| 값 | 이럴 때 고릅니다 | 어떻게 되나 |
+| --- | --- | --- |
+| `99` (기본) | 추가 사용량이 조금도 나가면 안 될 때 | 1%를 남기고 막습니다. 마지막 응답 하나가 1%를 넘게 쓰지 않는 한 추가 사용량이 나가지 않습니다. |
+| `100` | 한도를 끝까지 쓰고 싶을 때 | 한도에 닿는 순간 막습니다. 마지막 응답 하나만큼은 추가 사용량으로 나갈 수 있습니다(보통 적은 양). |
+| `0` | 추가 사용량을 꺼 둔 계정 | 차단을 끕니다. 한도에 닿으면 Claude Code가 스스로 멈추므로 잃는 것이 거의 없습니다. |
+
+경고 기준(5시간·주간)은 이 값보다 낮게 둡니다. 경고에서 차단까지의 차이가 "정리"(커밋, 재개 문서)에 쓸 여유입니다.
 
 ---
 

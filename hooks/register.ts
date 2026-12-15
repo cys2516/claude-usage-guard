@@ -160,7 +160,7 @@ type Guard = {
 }
 
 // ── 상태 표시줄 ────────────────────────────────────────────────
-// 알릴 것이 있을 때만 보인다: 경고·강제 중지, 감시 꺼짐, 재시작 예약.
+// 알릴 것이 있을 때만 보인다: 경고·추가 사용량 차단, 감시 꺼짐, 재시작 예약.
 async function refreshStatus($: EngineInterface, g: Guard): Promise<void> {
   const pending = await read($, resume)
   const over = [...lastLimits.values()]
@@ -168,7 +168,7 @@ async function refreshStatus($: EngineInterface, g: Guard): Promise<void> {
     .filter(({ level }) => level !== 'ok')
     .map(({ limit, level }) =>
       level === 'stop'
-        ? `${label(limit.kind)} ${limit.percentUsed}% (중지 ${g.hardStopText})`
+        ? `${label(limit.kind)} ${limit.percentUsed}% (차단 ${g.hardStopText})`
         : `${label(limit.kind)} ${limit.percentUsed}% (기준 ${g.warnAt(limit.kind)}%)`,
     )
   const resumePart = pending === null ? [] : [`⏰ ${clockText(pending.at)} 재시작 예약`]
@@ -179,7 +179,7 @@ async function refreshStatus($: EngineInterface, g: Guard): Promise<void> {
   } else {
     const level = g.worst()
     if (level === 'stop') {
-      parts = ['⛔ 사용량 강제 중지', ...over, '모든 도구 막힘', ...resumePart, '/usage-guard off 로 풀기']
+      parts = ['⛔ 추가 사용량 차단', ...over, '모든 도구 막힘', ...resumePart, '/usage-guard off 로 풀기']
     } else if (level === 'warn') {
       parts = ['⚠ 사용량 경고', ...over, ...(g.blockHeavy ? ['큰 작업 막힘'] : []), ...resumePart]
     } else if (pending !== null) {
@@ -194,7 +194,7 @@ async function refreshStatus($: EngineInterface, g: Guard): Promise<void> {
 function stateLine(g: Guard): string {
   if (g.isPaused()) return '⏸ **꺼짐** — 이 세션에서는 경고·차단·재시작 예약을 하지 않습니다'
   const level = g.worst()
-  if (level === 'stop') return '🔴 **강제 중지** — 모든 도구 호출을 막고 있습니다'
+  if (level === 'stop') return '🔴 **추가 사용량 차단** — 모든 도구 호출을 막고 있습니다'
   if (level === 'warn') {
     return g.blockHeavy
       ? '🟡 **경고** — 에이전트·워크플로·새 세션을 막고 있습니다'
@@ -236,7 +236,7 @@ async function statusView($: EngineInterface, g: Guard, headline?: string): Prom
     ...(headline === undefined ? [] : [headline, '']),
     stateLine(g),
     '',
-    '| 창 | 사용량 | 경고 / 중지 | 초기화 |',
+    '| 창 | 사용량 | 경고 / 차단 | 초기화 |',
     '|:--|:--|:--|:--|',
     ...rows,
     '',
@@ -288,7 +288,7 @@ function parseView(text: string): { head: string; rows: DrawnRow[]; tail: string
     const match = /\*\*([\d.]+)%\*\*/.exec(usage)
     const [warn, stop] = thresholds.split(' / ')
     const [clock, until] = reset.split(' · ')
-    const parts = [`경고 ${warn}`, `중지 ${stop}`]
+    const parts = [`경고 ${warn}`, `차단 ${stop}`]
     if (reset !== '—') parts.push(until === undefined ? `${clock} 초기화` : `${clock} 초기화 (${until})`)
     rows.push({
       label: name.slice(space + 1),
@@ -309,7 +309,7 @@ function parseView(text: string): { head: string; rows: DrawnRow[]; tail: string
 export const register: Register = (on, options) => {
   const fiveHour = num(options.fiveHourPercent, 90)
   const weekly = num(options.weeklyPercent, 95)
-  const hardStop = num(options.hardStopPercent, 98)
+  const hardStop = num(options.hardStopPercent, 99)
   const blockHeavy = options.blockHeavyTools !== false
   const autoResume = options.autoResume !== false
   const resumeDelayMinutes = Math.max(0, num(options.resumeDelayMinutes, 3))
@@ -431,7 +431,7 @@ export const register: Register = (on, options) => {
       const warn = warnAt(limit.kind)
       const head =
         level === 'stop'
-          ? `${name} 사용량 ${limit.percentUsed}% — 강제 중지 기준 ${hardStop}% 도달${resetText(limit)}`
+          ? `${name} 사용량 ${limit.percentUsed}% — 추가 사용량 차단 기준 ${hardStop}% 도달${resetText(limit)}`
           : `${name} 사용량 ${limit.percentUsed}% — 기준 ${warn}% 도달${resetText(limit)}`
 
       // 사람에게 보이는 알림: 무엇이 막혔는지까지 한 줄로.
@@ -442,7 +442,7 @@ export const register: Register = (on, options) => {
 
       $.ui.toast(shownText)
       void $.ui
-        .notify(shownText, { title: level === 'stop' ? 'usage-guard · 강제 중지' : 'usage-guard · 사용량 경고' })
+        .notify(shownText, { title: level === 'stop' ? 'usage-guard · 추가 사용량 차단' : 'usage-guard · 사용량 경고' })
         .catch(() => undefined)
 
       const body =
@@ -470,7 +470,7 @@ export const register: Register = (on, options) => {
     const level = worst()
     if (level === 'stop') {
       return {
-        deny: 'usage-guard: 사용량이 강제 중지 기준에 닿아 도구 호출을 막았습니다. 작업을 멈추고 사용자에게 알리세요. 사용자는 "/usage-guard off"로 풀 수 있습니다.',
+        deny: 'usage-guard: 사용량이 추가 사용량 차단 기준에 닿아 도구 호출을 막았습니다. 작업을 멈추고 사용자에게 알리세요. 사용자는 "/usage-guard off"로 풀 수 있습니다.',
       }
     }
     if (level === 'warn' && blockHeavy && HEAVY_TOOLS.has(e.tool)) {

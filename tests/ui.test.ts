@@ -50,9 +50,9 @@ test('/usage-guard shows each window with a bar, its thresholds and when it rese
   console.log(`\n----- /usage-guard (정상) -----\n${shown.text}\n`)
 
   expect(shown.text).toContain('🟢 **켜짐**')
-  expect(shown.text).toContain('| 🟢 5시간 | `███████░░░` **72%** | 90% / 98% |')
+  expect(shown.text).toContain('| 🟢 5시간 | `███████░░░` **72%** | 90% / 99% |')
   expect(shown.text).toContain('2시간 13분 뒤')
-  expect(shown.text).toContain('| 🟢 주간 | `██░░░░░░░░` **23%** | 95% / 98% |')
+  expect(shown.text).toContain('| 🟢 주간 | `██░░░░░░░░` **23%** | 95% / 99% |')
   expect(shown.text).toContain('2일 15시간 뒤')
   expect(shown.isTextDisplayOnly).toBe(true)
   expect(shown.context).toBeUndefined()
@@ -64,8 +64,8 @@ test('before any reading the thresholds still show', async ($, on) => {
   const shown = await run()
   console.log(`\n----- /usage-guard (수치 없음) -----\n${shown.text}\n`)
 
-  expect(shown.text).toContain('| ⚪ 5시간 | 수치 없음 | 90% / 98% | — |')
-  expect(shown.text).toContain('| ⚪ 주간 | 수치 없음 | 95% / 98% | — |')
+  expect(shown.text).toContain('| ⚪ 5시간 | 수치 없음 | 90% / 99% | — |')
+  expect(shown.text).toContain('| ⚪ 주간 | 수치 없음 | 95% / 99% | — |')
   expect(shown.text).toContain('아직 사용량 수치를 받지 못했습니다')
 })
 
@@ -75,14 +75,14 @@ test('the status line says what is blocked, and clears when all is well', async 
   await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 92 }]))
   expect(lastStatus()).toBe('⚠ 사용량 경고 · 5시간 92% (기준 90%) · 큰 작업 막힘')
 
-  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 98 }]))
-  expect(lastStatus()).toBe('⛔ 사용량 강제 중지 · 5시간 98% (중지 98%) · 모든 도구 막힘 · /usage-guard off 로 풀기')
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 99 }]))
+  expect(lastStatus()).toBe('⛔ 추가 사용량 차단 · 5시간 99% (차단 99%) · 모든 도구 막힘 · /usage-guard off 로 풀기')
 
   await run('off')
-  expect(lastStatus()).toBe('⏸ usage-guard 꺼짐 · 5시간 98% (중지 98%)')
+  expect(lastStatus()).toBe('⏸ usage-guard 꺼짐 · 5시간 99% (차단 99%)')
 
   await run('on')
-  expect(lastStatus()).toContain('⛔ 사용량 강제 중지')
+  expect(lastStatus()).toContain('⛔ 추가 사용량 차단')
 
   await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 3 }]))
   expect(lastStatus()).toBeUndefined()
@@ -169,7 +169,7 @@ test('the app draws each window as a colored line in place of the table', async 
     expect(json).toContain(`"${'━'.repeat(18)}"`)
     expect(json).toContain('"warning"')
     expect(json).toContain('"success"')
-    expect(json).toContain('경고 90% · 중지 98%')
+    expect(json).toContain('경고 90% · 차단 99%')
   }
 })
 
@@ -180,7 +180,7 @@ test('rows without a reading draw an empty track', async ($, on) => {
   const tree = await (await mountOutput($, 'desktop', shown.text ?? '')).drawn()
   const json = JSON.stringify(tree)
   expect(json).toContain(`"${'━'.repeat(20)}"`)
-  expect(json).toContain('수치 없음 · 경고 90% · 중지 98%')
+  expect(json).toContain('수치 없음 · 경고 90% · 차단 99%')
 })
 
 test('text in another shape is left for the engine to draw', async ($, on) => {

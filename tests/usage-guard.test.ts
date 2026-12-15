@@ -56,7 +56,7 @@ test('at the hard stop every tool is blocked until /usage-guard off', async ($, 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
-  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 98 }]))
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 99 }]))
   const bash = await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(JSON.stringify(bash)).toContain('usage-guard')
 
@@ -175,4 +175,17 @@ test('the later window decides when to resume', async ($, on) => {
   await clock.advance(23 * 60 * 60_000)
   expect(prompts.length).toBe(1)
   expect(prompts[0]).toContain('주간')
+})
+
+test('the extra-usage block starts at 99% by default, not before', async ($, on) => {
+  stubEngine(on)
+  await startSession($, on)
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 98.9 }]))
+  const before = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(JSON.stringify(before)).not.toContain('usage-guard')
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 99 }]))
+  const after = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(JSON.stringify(after)).toContain('추가 사용량 차단')
 })
