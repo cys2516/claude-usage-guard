@@ -1,6 +1,6 @@
 {
   "name": "usage-guard",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "5시간·주간 사용량이 설정한 비율에 닿으면 알리고 세션에 정리 후 멈추라고 전하며, 유료 추가 사용량으로 넘어가기 전에 턴을 끊고, 창이 초기화되면 작업을 다시 시작하게 한다",
   "userConfig": {
     "fiveHourPercent": {

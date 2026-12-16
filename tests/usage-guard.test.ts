@@ -189,3 +189,98 @@ test('the extra-usage block starts at 99% by default, not before', async ($, on)
   const after = await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(JSON.stringify(after)).toContain('추가 사용량 차단')
 })
+
+test('after the warning, running agents are told to report and stop', async ($, on) => {
+  stubEngine(on)
+  await startSession($, on)
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 95 }]))
+
+  // 서브에이전트·워크플로 에이전트의 일반 도구는 막는다.
+  const agentBash = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' } as never)
+  expect(JSON.stringify(agentBash)).toContain('보고한 뒤 끝내세요')
+
+  // 결과를 돌려주는 도구는 열어 둔다.
+  const handback = await $.tool.call({ tool: 'SubagentHandback', agentId: 'a1' } as never)
+  expect(JSON.stringify(handback)).not.toContain('usage-guard')
+
+  // 메인 세션은 정리할 수 있어야 한다.
+  const mainBash = await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(JSON.stringify(mainBash)).not.toContain('usage-guard')
+})
+
+test('at the hard stop an agent can still hand back its result', async ($, on) => {
+  stubEngine(on)
+  await startSession($, on)
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 99 }]))
+  const handback = await $.tool.call({ tool: 'StructuredOutput', agentId: 'w1' } as never)
+  expect(JSON.stringify(handback)).not.toContain('usage-guard')
+  const agentBash = await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'w1' } as never)
+  expect(JSON.stringify(agentBash)).toContain('추가 사용량 차단')
+})
+
+test('crossed while the main loop waits on a background workflow, it still resumes', async ($, on) => {
+  stubEngine(on)
+  const clock = mock.clock(on, { now: T0 })
+  const prompts: string[] = []
+  on('prompt.submit', (_, e) => {
+    prompts.push(e.text)
+
+    return { text: e.text }
+  })
+  await startSession($, on)
+
+  // 메인 턴은 끝났고, 워크플로 에이전트만 돌고 있다.
+  await $.tool.call({ tool: 'Read', file_path: '/x', agentId: 'w1' } as never)
+  await clock.advance(30_000)
+  await $.session.measure(
+    measure([{ kind: 'five_hour', percentUsed: 95, resetsAt: '2026-12-04T01:00:00Z' }]),
+  )
+
+  await clock.advance(2 * 60 * 60_000)
+  expect(prompts.length).toBe(1)
+  expect(prompts[0]).toContain('재개 문서')
+})
+
+test('agents that went quiet long ago do not count as work', async ($, on) => {
+  stubEngine(on)
+  const clock = mock.clock(on, { now: T0 })
+  const prompts: string[] = []
+  on('prompt.submit', (_, e) => {
+    prompts.push(e.text)
+
+    return { text: e.text }
+  })
+  await startSession($, on)
+
+  await $.tool.call({ tool: 'Read', file_path: '/x', agentId: 'w1' } as never)
+  await clock.advance(10 * 60_000)
+  await $.session.measure(
+    measure([{ kind: 'five_hour', percentUsed: 95, resetsAt: '2026-12-04T01:00:00Z' }]),
+  )
+  await clock.advance(2 * 60 * 60_000)
+  expect(prompts.length).toBe(0)
+})
+
+test("a subagent's turn ending does not end the main turn", async ($, on) => {
+  stubEngine(on)
+  on('turn.complete', () => ({ text: '' }))
+  const clock = mock.clock(on, { now: T0 })
+  const prompts: string[] = []
+  on('prompt.submit', (_, e) => {
+    prompts.push(e.text)
+
+    return { text: e.text }
+  })
+  await startSession($, on)
+
+  await $.turn.start({ text: 'work', turnId: 't1' })
+  await $.turn.complete({ turnId: 's1', agentId: 'a1', reason: 'answer', answer: '' } as never)
+  await clock.advance(10 * 60_000)
+  await $.session.measure(
+    measure([{ kind: 'five_hour', percentUsed: 95, resetsAt: '2026-12-04T01:00:00Z' }]),
+  )
+  await clock.advance(2 * 60 * 60_000)
+  expect(prompts.length).toBe(1)
+})

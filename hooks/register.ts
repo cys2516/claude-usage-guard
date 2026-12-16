@@ -11,6 +11,12 @@ const HEAVY_TOOLS = new Set([
   'mcp__ccd_session__start_session',
 ])
 
+// 에이전트가 결과를 돌려주는 도구. 막으면 하던 일을 보고하지 못하므로 언제나 열어 둔다.
+const HANDBACK_TOOLS = new Set(['SubagentHandback', 'StructuredOutput'])
+
+// 이 시간 안에 에이전트(서브에이전트·워크플로)가 도구를 썼으면, 메인 턴이 쉬고 있어도 작업 중으로 본다.
+const AGENT_ACTIVE_MS = 2 * 60_000
+
 // 재시작 예약. 대화와 함께 남아서 mod를 다시 불러오거나 세션을 이어 열어도 유지된다.
 const resume = atom({ plugin: 'usage-guard', key: 'resume' } as const, null as Resume | null)
 
@@ -494,6 +500,7 @@ export const register: Register = (on, options) => {
   const resumeDelayMs = resumeDelayMinutes * 60_000
 
   let mainTurnId: string | undefined
+  let lastAgentCallAt: number | undefined
   let isPaused = false
 
   const warnAt = (kind: string): number | undefined => {
@@ -562,7 +569,8 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.complete', ($, e, next) => {
-    mainTurnId = undefined
+    // 서브에이전트의 턴이 끝난 것이면 메인 턴은 아직 진행 중이다.
+    if (e.agentId === undefined) mainTurnId = undefined
 
     return next(e)
   })
@@ -585,11 +593,15 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    // 작업 중(메인 턴 진행 중)에 멈춘 경우에만 초기화 뒤 재시작을 예약한다.
+    // 작업 중에 멈춘 경우에만 초기화 뒤 재시작을 예약한다. 메인 턴이 진행 중이거나,
+    // 메인은 쉬어도 백그라운드 에이전트·워크플로가 방금까지 돌고 있었으면 작업 중이다.
     // 여러 창이 걸렸으면 가장 늦게 초기화되는 창에 맞춘다.
+    const now = await $.clock.now().catch(() => Date.now())
+    const agentsBusy = lastAgentCallAt !== undefined && now - lastAgentCallAt < AGENT_ACTIVE_MS
+    const isWorking = mainTurnId !== undefined || agentsBusy
     let resumeAt: number | undefined
     let resumeReason = ''
-    if (autoResume && mainTurnId !== undefined) {
+    if (autoResume && isWorking) {
       const pending = await read($, resume)
       resumeAt = pending?.at
       resumeReason = pending?.reason ?? ''
@@ -634,7 +646,7 @@ export const register: Register = (on, options) => {
       const body =
         level === 'stop'
           ? `${head}. usage-guard가 진행 중인 턴을 끊었고, 이제 모든 도구 호출을 막는다. 사용자가 "/usage-guard off"로 풀기 전에는 작업을 이어가지 말고, 무엇을 했고 무엇이 남았는지 짧게 알린 뒤 멈춰라.${resumeNote}`
-          : `${head}. 새 작업을 시작하지 말고, 사용자 CLAUDE.md의 "정리" 절차(커밋 또는 되돌리기, 재개 문서, 필요하면 메모리 갱신, 멈춘 이유와 재개 방법 안내)를 마친 뒤 멈춰라.${blockHeavy ? ' 에이전트·워크플로·새 세션은 이제 막혀 있다.' : ''} 사용자가 "더 작업하라"고 하면 그 요청에 한해 이어가도 된다. 이 알림이 왔으니 get_usage로 따로 확인할 필요는 없다.${resumeNote}`
+          : `${head}. 새 작업을 시작하지 말고, 사용자 CLAUDE.md의 "정리" 절차(커밋 또는 되돌리기, 재개 문서, 필요하면 메모리 갱신, 멈춘 이유와 재개 방법 안내)를 마친 뒤 멈춰라.${blockHeavy ? ' 에이전트·워크플로·새 세션은 이제 막혀 있다. 이미 돌고 있는 에이전트·워크플로도 도구가 막혀, 지금까지 한 것을 보고하고 곧 끝난다. 그 결과가 오면 받아서 재개 문서에 남겨라.' : ''} 사용자가 "더 작업하라"고 하면 그 요청에 한해 이어가도 된다. 이 알림이 왔으니 get_usage로 따로 확인할 필요는 없다.${resumeNote}`
 
       await $.session.append({
         message: { type: 'user', content: [{ type: 'text', text: `[usage-guard] ${body}` }] },
@@ -652,8 +664,13 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('tool.call', ($, e, next) => {
+  on('tool.call', async ($, e, next) => {
+    const isAgent = e.agentId !== undefined
+    if (isAgent) lastAgentCallAt = await $.clock.now().catch(() => Date.now())
+
     const level = worst()
+    // 결과를 돌려주는 도구는 막지 않는다. 막으면 에이전트가 한 일을 잃는다.
+    if (isAgent && level !== 'ok' && HANDBACK_TOOLS.has(e.tool)) return next(e)
     if (level === 'stop') {
       return {
         deny: 'usage-guard: 사용량이 추가 사용량 차단 기준에 닿아 도구 호출을 막았습니다. 작업을 멈추고 사용자에게 알리세요. 사용자는 "/usage-guard off"로 풀 수 있습니다.',
@@ -662,6 +679,12 @@ export const register: Register = (on, options) => {
     if (level === 'warn' && blockHeavy && HEAVY_TOOLS.has(e.tool)) {
       return {
         deny: 'usage-guard: 사용량이 경고 기준을 넘어 새 에이전트·워크플로·세션을 막았습니다. 정리하고 멈추세요. 사용자는 "/usage-guard off"로 풀 수 있습니다.',
+      }
+    }
+    // 이미 돌고 있는 에이전트·워크플로가 경고 뒤에도 사용량을 계속 쓰지 않게 한다.
+    if (level === 'warn' && blockHeavy && isAgent) {
+      return {
+        deny: 'usage-guard: 사용량이 경고 기준을 넘었습니다. 더 작업하지 말고, 지금까지 한 것과 남은 것을 결과로 보고한 뒤 끝내세요.',
       }
     }
 
