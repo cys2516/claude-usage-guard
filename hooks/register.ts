@@ -664,6 +664,21 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // 워크플로 스크립트의 agent()는 도구 호출 없이 에이전트를 띄우므로 여기서 막는다.
+  // 메인 세션이 쉬는 동안에도 남은 단계가 새 에이전트를 계속 띄우지 못하게 한다.
+  on('agent.spawn', async ($, e, next) => {
+    if (e.workflow === undefined) return next(e)
+    lastAgentCallAt = await $.clock.now().catch(() => Date.now())
+    const level = worst()
+    if (level === 'stop' || (level === 'warn' && blockHeavy)) {
+      return {
+        deny: 'usage-guard: 사용량이 경고 기준을 넘어 워크플로가 새 에이전트를 띄우지 못하게 막았습니다. 사용자는 "/usage-guard off"로 풀 수 있습니다.',
+      }
+    }
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('tool.call', async ($, e, next) => {
     const isAgent = e.agentId !== undefined
     if (isAgent) lastAgentCallAt = await $.clock.now().catch(() => Date.now())

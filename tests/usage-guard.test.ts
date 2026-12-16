@@ -284,3 +284,23 @@ test("a subagent's turn ending does not end the main turn", async ($, on) => {
   await clock.advance(2 * 60 * 60_000)
   expect(prompts.length).toBe(1)
 })
+
+test("after the warning a workflow script cannot start more agents, but /btw forks still can", async ($, on) => {
+  stubEngine(on)
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'new' }))
+  await startSession($, on)
+
+  const spawn = (extra: object) =>
+    $.agent.spawn({ prompt: 'p', tool_use_id: 'tu', ...extra } as never).catch((err: unknown) => ({ error: String(err) }))
+
+  const before = await spawn({ workflow: { runId: 'wf_1', agentIndex: 1 } })
+  expect(JSON.stringify(before)).not.toContain('usage-guard')
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 95 }]))
+
+  const blocked = await spawn({ workflow: { runId: 'wf_1', agentIndex: 2 } })
+  expect(JSON.stringify(blocked)).toContain('워크플로가 새 에이전트')
+
+  const fork = await spawn({ fork: true, tool_use_id: '' })
+  expect(JSON.stringify(fork)).not.toContain('usage-guard')
+})
