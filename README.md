@@ -6,7 +6,7 @@ Claude Code의 5시간·주간 사용량을 지켜보는 mod입니다.
 
 모델이 `get_usage`로 주기적으로 확인할 필요가 없습니다. 앱이 사용량이 바뀔 때마다(`session.measure`) 수치를 mod에 넘겨 주기 때문입니다. 그래서 확인하는 데 토큰이 들지 않습니다.
 
-- 버전: 0.6.1
+- 버전: 0.6.1 (바뀐 내용: [CHANGELOG.md](CHANGELOG.md))
 - 필요한 것: Claude Code 2.1.335 이상(mod 기능), 구독 플랜(Pro·Max·Team 등). API 키로 쓰면 사용량 수치가 없어서 아무것도 하지 않습니다.
 
 ---
@@ -268,3 +268,4 @@ claude plugin marketplace remove local-mods
 | `tests/update.test.ts` | `/usage-guard update` 테스트. git은 흉내 내므로 진짜 폴더나 네트워크에 닿지 않습니다 |
 | `install.ps1` | 설치/업데이트 스크립트 |
 | `claude-md-snippet.md` | CLAUDE.md에 넣을 사용량 규칙 |
+| `CHANGELOG.md` | 버전 히스토리 |
